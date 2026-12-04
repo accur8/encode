@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package orderpb;
+
+option go_package = "github.com/accur8/encode/bench/orderpb";
+
+enum Status {
+  NEW = 0;
+  PAID = 1;
+  SHIPPED = 2;
+}
+
+message Line {
+  string sku = 1;
+  int64 qty = 2;
+  int64 price_cents = 3;
+}
+
+message Order {
+  string id = 1;
+  string customer = 2;
+  int64 placed_millis = 3;
+  int64 priority = 4;
+  bool rush = 5;
+  Status status = 6;
+  optional string note = 7;
+  repeated Line lines = 8;
+  map<string, int64> tags = 9;
+}

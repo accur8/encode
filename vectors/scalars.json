@@ -1,0 +1,67 @@
+[
+  {
+    "about": "every scalar type, as fields of one record",
+    "descriptor": {
+      "types": [
+        {"name": "Scalars", "is": {"case": "Record", "fields": [
+          {"name": "text", "type": "Str", "default": null},
+          {"name": "count", "type": "Int", "default": null},
+          {"name": "amount", "type": "Num", "default": null},
+          {"name": "on", "type": "Bool", "default": null},
+          {"name": "raw", "type": "Bytes", "default": null},
+          {"name": "at", "type": "Timestamp", "default": null},
+          {"name": "took", "type": "Duration", "default": null},
+          {"name": "any", "type": "Json", "default": null}
+        ]}}
+      ],
+      "root": {"case": "Named", "name": "Scalars"}
+    },
+    "text": "record{amount:num,any:json,at:timestamp,count:int,on:bool,raw:bytes,text:str,took:duration}",
+    "hash": "7b4e1d1cfc5ec4ba83ee5922b97724c8e6c6ab330b35e6e7944134a0a08aff13",
+    "values": [
+      {"json": {"text": "hello", "count": 7, "amount": 12.50, "on": true, "raw": "AQID", "at": "2026-10-26T14:30:00.000Z", "took": "5 m", "any": {"a": [1, null]}},
+       "msgpack": "9892cd04e202ae7b2261223a5b312c6e756c6c5d7dd3000001a1789e424007c3c403010203a568656c6c6fce000493e0"},
+      {"json": {"text": "", "count": -9223372036854775808, "amount": -0.001, "on": false, "raw": "", "at": "1969-12-31T23:59:59.999Z", "took": "0 s", "any": null},
+       "msgpack": "9892ff03a46e756c6cffd38000000000000000c2c400a000"},
+      {"json": {"text": "é😀\"\\\n", "count": 9223372036854775807, "amount": 1E+3, "on": true, "raw": "/w==", "at": "2026-10-26T14:30:00.120Z", "took": "165.1 s", "any": "x"},
+       "msgpack": "989201fda3227822d3000001a1789e42b8d37fffffffffffffffc3c401ffa9c3a9f09f9880225c0ace000284ec",
+       "reads": [
+         {"TEXT": "é😀\"\\\n", "Count": 9223372036854775807, "amount": 1e3, "on": true, "raw": "/w==", "at": "2026-10-26T16:30:00.12+02:00", "took": 165100, "any": "x"},
+         {"any": "x", "took": "165.1 s", "at": "2026-10-26T14:30:00.1209Z", "raw": "/w==", "on": true, "amount": 1E+3, "count": 9223372036854775807, "text": "é😀\"\\\n"}
+       ]}
+    ],
+    "refused": [
+      {"json": {"text": "x", "count": 1.5, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.count"},
+      {"json": {"text": "x", "count": "1", "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.count"},
+      {"json": {"text": "x", "count": 9223372036854775808, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.count"},
+      {"json": {"text": "x", "count": 1, "amount": "1", "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.amount"},
+      {"json": {"text": "x", "count": 1, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s"}, "at": "Scalars.any"},
+      {"json": {"text": "x", "count": 1, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null, "extra": 1}, "at": "Scalars"},
+      {"json": {"text": "x", "TEXT": "y", "count": 1, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.text"},
+      {"msgpack": "97", "at": "Scalars"},
+      {"msgpack": "98c0920100c20000a0c400a130", "at": "Scalars.amount"}
+    ]
+  },
+  {
+    "about": "a Num past 64 bits, and with a scale below zero",
+    "descriptor": {"types": [], "root": "Num"},
+    "text": "num",
+    "hash": "1a325e9af1de76dc492589ba2d0c8ce69c8bb4a58a16a4a17608c3d58f462ad2",
+    "values": [
+      {"json": 0, "msgpack": "920000"},
+      {"json": 12.50, "msgpack": "92cd04e202"},
+      {"json": 1.5E+3, "msgpack": "920ffe", "reads": [15e2, 1.5e3, 1.5E3]},
+      {"json": 1E-7, "msgpack": "920107", "reads": [0.0000001]},
+      {"json": 9223372036854775808, "msgpack": "92c40900800000000000000000"},
+      {"json": -9223372036854775809, "msgpack": "92c409ff7fffffffffffffff00"},
+      {"json": 18446744073709551616.5, "msgpack": "92c4090a000000000000000501"}
+    ],
+    "refused": [
+      {"msgpack": "92c4010500", "at": ""},
+      {"msgpack": "92c40900000000000000000100", "at": ""},
+      {"msgpack": "a431322e35", "at": ""},
+      {"json": "12.5", "at": ""},
+      {"json": 1e2147483649, "at": ""}
+    ]
+  }
+]

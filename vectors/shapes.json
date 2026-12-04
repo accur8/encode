@@ -1,0 +1,126 @@
+[
+  {
+    "about": "a record with defaults, a nullable field, a list and a Map; fields in the msgpack form are in the order of their names",
+    "descriptor": {
+      "types": [
+        {"name": "Order", "is": {"case": "Record", "fields": [
+          {"name": "orderId", "type": "Str", "default": null},
+          {"name": "Lines", "type": {"case": "List", "of": {"case": "Named", "name": "Line"}}, "default": {"value": []}},
+          {"name": "note", "type": {"case": "Union", "members": ["Str", "Null"]}, "default": null},
+          {"name": "priority", "type": "Int", "default": {"value": 3}},
+          {"name": "totals", "type": {"case": "Map", "key": "Str", "value": "Num"}, "default": null},
+          {"name": "byLine", "type": {"case": "Map", "key": "Int", "value": {"case": "Named", "name": "Line"}}, "default": {"value": []}}
+        ]}},
+        {"name": "Line", "is": {"case": "Record", "fields": [
+          {"name": "sku", "type": "Str", "default": null},
+          {"name": "qty", "type": "Int", "default": {"value": 1}}
+        ]}}
+      ],
+      "root": {"case": "Named", "name": "Order"}
+    },
+    "text": "record{byline?:map[int,record{qty?:int,sku:str}],lines?:[record{qty?:int,sku:str}],note:str|null,orderid:str,priority?:int,totals:map[str,num]}",
+    "hash": "ad5fef62b6fa44c66c955f7f78ed29ed89723904fd200182347923fd98cdbc8a",
+    "values": [
+      {"json": {"orderId": "A1", "Lines": [{"sku": "x", "qty": 2}, {"sku": "y", "qty": 1}], "note": null, "priority": 3, "totals": [["net", 10.00], ["tax", 0.75]], "byLine": [[1, {"sku": "x", "qty": 2}]]},
+       "msgpack": "9681019202a178929202a1789201a179c0a241310382a36e657492cd03e802a3746178924b02",
+       "reads": [
+         {"ORDERID": "A1", "lines": [{"sku": "x", "qty": 2}, {"sku": "y"}], "totals": [["net", 10.00], ["tax", 0.75]], "byLine": [[1, {"qty": 2, "sku": "x"}]]}
+       ]},
+      {"json": {"orderId": "", "Lines": [], "note": "rush", "priority": 0, "totals": [], "byLine": []},
+       "msgpack": "968090a472757368a00080"}
+    ],
+    "refused": [
+      {"json": {"Lines": [], "totals": []}, "at": "Order.orderId"},
+      {"json": {"orderId": "A1", "Lines": [{"qty": 2}], "totals": []}, "at": "Order.Lines"},
+      {"json": {"orderId": "A1", "totals": {"net": 1}}, "at": "Order.totals"},
+      {"json": {"orderId": "A1", "totals": [], "note": 5}, "at": "Order.note"}
+    ]
+  },
+  {
+    "about": "an enum whose cases have no fields: a case is its index in the order of the names",
+    "descriptor": {
+      "types": [{"name": "Level", "is": {"case": "Enum", "cases": [
+        {"name": "Low", "fields": null}, {"name": "High", "fields": null}, {"name": "Medium", "fields": null}]}}],
+      "root": {"case": "Named", "name": "Level"}
+    },
+    "text": "enum{high,low,medium}",
+    "hash": "56bb2b1b2a32bb67e3a9c8389c9591d7bd961b6b6544d323ac179b3a49a44432",
+    "values": [
+      {"json": "High", "msgpack": "00", "reads": ["high", "HIGH"]},
+      {"json": "Low", "msgpack": "01"},
+      {"json": "Medium", "msgpack": "02"}
+    ],
+    "refused": [
+      {"json": "Top", "at": "Level"},
+      {"json": 0, "at": "Level"},
+      {"msgpack": "03", "at": "Level"},
+      {"msgpack": "920090", "at": "Level"}
+    ]
+  },
+  {
+    "about": "an enum with a case that has fields, and a record that holds itself",
+    "descriptor": {
+      "types": [
+        {"name": "Outcome", "is": {"case": "Enum", "cases": [
+          {"name": "Ok", "fields": null},
+          {"name": "Failed", "fields": [
+            {"name": "reason", "type": "Str", "default": null},
+            {"name": "code", "type": "Int", "default": {"value": 500}}]},
+          {"name": "Retry", "fields": [
+            {"name": "after", "type": "Duration", "default": null},
+            {"name": "then", "type": {"case": "Union", "members": [{"case": "Named", "name": "Outcome"}, "Null"]}, "default": null}]}
+        ]}}
+      ],
+      "root": {"case": "Named", "name": "Outcome"}
+    },
+    "text": "enum{failed(code?:int,reason:str),ok,retry(after:duration,then:^0|null)}",
+    "hash": "85f733c0580ab96a90ca28300af495ee7822171486ad8306c27dc15cd950033f",
+    "values": [
+      {"json": "Ok", "msgpack": "01", "reads": [{"case": "Ok"}, {"CASE": "ok"}]},
+      {"json": {"case": "Failed", "reason": "boom", "code": 404}, "msgpack": "920092cd0194a4626f6f6d", "reads": [{"reason": "boom", "code": 404, "case": "failed"}]},
+      {"json": {"case": "Failed", "reason": "boom", "code": 500}, "msgpack": "920092cd01f4a4626f6f6d", "reads": [{"case": "Failed", "reason": "boom"}]},
+      {"json": {"case": "Retry", "after": "5 s", "then": {"case": "Retry", "after": "1 m", "then": "Ok"}}, "msgpack": "920292cd1388920292cdea6001"},
+      {"json": {"case": "Retry", "after": "250 ms", "then": null}, "msgpack": "920292ccfac0", "reads": [{"case": "Retry", "after": 250}]}
+    ],
+    "refused": [
+      {"json": "Failed", "at": "Outcome.Failed"},
+      {"json": {"reason": "boom"}, "at": "Outcome"},
+      {"json": {"case": "Failed"}, "at": "Outcome.Failed.reason"},
+      {"msgpack": "00", "at": "Outcome"},
+      {"msgpack": "920190", "at": "Outcome"}
+    ]
+  },
+  {
+    "about": "a union: members are numbered in the order of their names, and a record that is a member is named",
+    "descriptor": {
+      "types": [
+        {"name": "Holder", "is": {"case": "Record", "fields": [
+          {"name": "target", "type": {"case": "Named", "name": "Target"}, "default": null},
+          {"name": "maybe", "type": {"case": "Union", "members": ["Bool", {"case": "Named", "name": "Dog"}, "Null"]}, "default": null}
+        ]}},
+        {"name": "Target", "is": {"case": "Over", "carrier": {"case": "Union", "members": ["Str", "Int", {"case": "Named", "name": "Dog"}, {"case": "Named", "name": "Cat"}, {"case": "Named", "name": "JobUid"}]}}},
+        {"name": "Dog", "is": {"case": "Record", "fields": [
+          {"name": "name", "type": "Str", "default": null}, {"name": "breed", "type": "Str", "default": null}]}},
+        {"name": "Cat", "is": {"case": "Record", "fields": [{"name": "name", "type": "Str", "default": null}]}},
+        {"name": "JobUid", "is": {"case": "Over", "carrier": "Str"}}
+      ],
+      "root": {"case": "Named", "name": "Holder"}
+    },
+    "text": "record{maybe:bool|dog=record{breed:str,name:str}|null,target:cat=record{name:str}|dog=record{breed:str,name:str}|int|jobuid=str|str}",
+    "hash": "4ef5ec9e97210003781c4ca103adf092288202ee20b7a3ac4d1c2cdbe17d1f78",
+    "values": [
+      {"json": {"target": {"Cat": {"name": "Tom"}}, "maybe": null}, "msgpack": "92c0920091a3546f6d", "reads": [{"target": {"cat": {"name": "Tom"}}}]},
+      {"json": {"target": {"Dog": {"name": "Rex", "breed": "lab"}}, "maybe": {"Bool": true}}, "msgpack": "929200c3920192a36c6162a3526578"},
+      {"json": {"target": {"Int": 5}, "maybe": {"Dog": {"name": "Rex", "breed": "lab"}}}, "msgpack": "92920192a36c6162a3526578920205"},
+      {"json": {"target": {"JobUid": "j1"}, "maybe": null}, "msgpack": "92c09203a26a31"},
+      {"json": {"target": {"Str": "s"}, "maybe": null}, "msgpack": "92c09204a173"}
+    ],
+    "refused": [
+      {"json": {"target": "s"}, "at": "Holder.target"},
+      {"json": {"target": {"Bird": 1}}, "at": "Holder.target"},
+      {"json": {"target": {"Int": 5, "Str": "s"}}, "at": "Holder.target"},
+      {"json": {"target": {}}, "at": "Holder.target"},
+      {"msgpack": "92c0920500", "at": "Holder.target"}
+    ]
+  }
+]

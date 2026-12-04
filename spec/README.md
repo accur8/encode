@@ -1,0 +1,303 @@
+# The Accur8 Encode spec
+
+Draft 3, 2026-11-29. A sentence here is a rule when a test vector in `vectors/` holds a library to the
+sentence; section 7 lists what no vector or decision covers yet.
+
+The words *writer* and *reader* name the two ends of one message. A *library* is one language's implementation of
+this spec.
+
+## 1. The types
+
+A message is a value of a type a checkpoint model declares. The types:
+
+| Type | What a value is |
+|---|---|
+| `Str` | text, Unicode |
+| `Int` | a whole number from -2^63 to 2^63-1 |
+| `Num` | a decimal number, exact: an integer coefficient and a scale. 12.50 is the coefficient 1250 and the scale 2 |
+| `Bool` | true or false |
+| `Bytes` | a sequence of bytes |
+| `Timestamp` | an instant, in UTC, to the millisecond |
+| `Duration` | a length of time, to the millisecond |
+| `Json` | any JSON value |
+| `[T]` | a list of T |
+| `Map[K, V]` | keys of K, each with a value of V. K is `Str` or `Int` |
+| a record | named fields, each of a type. A field may have a default |
+| an enum | one of several named cases. A case may have fields, as a record has |
+| a union `A \| B` | a value of one of the member types. Each member is a type the model names |
+| `T?` | a T, or null. The same as the union `T \| Null` |
+
+A field's name, a case's name and a member's name are matched without regard to letter case everywhere in this
+spec: two names that differ only in case are one name, as they are in the checkpoint language.
+
+A `Num`'s scale is held: 1.5 and 1.50 are equal as numbers, and each is written with the scale the writer
+holds. The forms hold every `Num`: no count of digits is refused. The scale is an integer of 32 bits.
+
+An opaque type (`opaque type JobUid = Str`) is, in a message, the type the opaque type wraps.
+
+## 2. The canonical text and the schema hash
+
+The *canonical text* of a type says everything the msgpack form of the type depends on, and nothing else. The
+*schema hash* of a type is the SHA-256 of the canonical text's UTF-8 bytes, written as 64 hex digits in lower case,
+or carried as the 32 bytes.
+
+Two types with the same canonical text are the same on the wire, whatever the model names them.
+
+The text of a type, after every name is replaced by what the name stands for and every opaque type by what the
+opaque type wraps:
+
+| Type | Text |
+|---|---|
+| `Str` `Int` `Num` `Bool` `Bytes` `Timestamp` `Duration` `Json` | the name in lower case |
+| `Null` | `null` |
+| `[T]` | `[` the text of T `]` |
+| `Map[K, V]` | `map[` the text of K `,` the text of V `]` |
+| a record | `record{` the fields `}` |
+| an enum | `enum{` the cases `}` |
+| a union | each member, `\|` between |
+| a record or enum inside itself | `^n`: the record or enum n records and enums up from where the text is. `^0` is the nearest one being written |
+
+- A field is `name:type`, or `name?:type` when the field has a default. The default's value is not in the text.
+- Fields are written in the order of their names in lower case, `,` between. Names are written in lower case.
+- A case is `name`, or `name(` the case's fields `)` for a case with fields. Cases are written in the order of
+  their names in lower case, `,` between.
+- A union's member is `name=type`: the name of the member's type in lower case, then the type's text. A member
+  that is `Str`, `Int` or another type of section 1's first eight rows is the type's word alone, and the word is
+  the member's name. Members are written in the order of their names, with `null` last.
+- `T?` where T is one type is the text of T, `|null`, with no name.
+- A type's own name is in the text only where the type is a member of a union, as a field's name and a case's
+  name are in the text.
+- There is no white space in a text.
+
+Examples:
+
+    record{email:str,name?:str}
+    record{level:enum{high,low},subject:int|str,weights:map[str,int]}
+    record{pet:cat=record{name:str}|dog=record{breed:str,name:str}|null}
+    enum{failed(code:int,reason:str),ok,retry(after:int,inner:record{label:str,weight:int}|null)}
+
+The grammar:
+
+    type   = alt [ "|null" ]
+           | member "|" member { "|" member } [ "|null" ]
+    member = name "=" alt
+           | "str" | "int" | "num" | "bool" | "bytes" | "timestamp" | "duration" | "json"
+    alt    = "str" | "int" | "num" | "bool" | "bytes" | "timestamp" | "duration" | "json"
+           | "[" type "]"
+           | "map[" type "," type "]"
+           | "record{" [ field { "," field } ] "}"
+           | "enum{" case { "," case } "}"
+           | "^" digits
+    field  = name [ "?" ] ":" type
+    case   = name [ "(" [ field { "," field } ] ")" ]
+
+## 3. The msgpack form
+
+msgpack is the form between two ends that are both generated from a model. The form has no field names: the two
+ends agree on a message's fields and their order by the schema hash.
+
+| Type | msgpack |
+|---|---|
+| `Str` | str |
+| `Int` | int. A writer writes the shortest integer form that holds the value. A reader takes any integer form; an unsigned value past 2^63-1 is an error |
+| `Bool` | true or false |
+| `Bytes` | bin |
+| `Num` | array of two: the coefficient, then the scale, an int. The coefficient is an int when the coefficient is from -2^63 to 2^63-1; else a bin, the coefficient in two's complement, the high byte first, in the fewest bytes. A reader refuses a bin that is not the fewest bytes, and a bin whose coefficient an int holds: one `Num` has one form |
+| `Timestamp` | int: milliseconds since 1970-01-01T00:00:00Z |
+| `Duration` | int: milliseconds |
+| `Json` | str: the JSON text. A reader refuses a text that is not JSON |
+| null | nil |
+| `[T]` | array |
+| `Map[K, V]` | map. The order of the entries says nothing |
+| a record | array of the record's fields, in the order of the canonical text |
+| an enum's case without fields | int: the case's index, the cases numbered from 0 in the order of the canonical text |
+| an enum's case with fields | array of two: the case's index, then the case's fields as a record |
+| a union of two or more members that are not null | array of two: the member's index, then the value. Members are numbered from 0 in the order of the canonical text, which is the order of the members' names, null not counted |
+| `T?` where T is one type | nil, or the value of T as T is written |
+
+- A reader takes nil for a field that has a default and gives the field the default.
+- A record whose array does not have exactly as many values as the record has fields is an error.
+- An index that is no case or no member is an error.
+- A case and a member are in a message as an index and never as a name. The names are in the canonical text, so
+  a reader that holds the writer's text and its own maps the writer's index to its own by name.
+- Bytes after the end of the message are an error.
+- msgpack float, ext and the reserved byte 0xc1 are not part of the form.
+
+A reader of msgpack fails at the first problem, and the error says where in the message the problem is: the
+message's name, then the fields down to the value. A reader does not mend a message.
+
+## 4. The JSON form
+
+JSON is the form a person reads and the form of a caller that is not generated from the model: a checkpoint
+program, a browser, a command line. The form is checkpoint's plain JSON.
+
+| Type | JSON |
+|---|---|
+| `Str` | a string |
+| `Int` | a number with no fraction and no exponent |
+| `Bool` | `true` or `false` |
+| `Bytes` | a string: base64, the standard alphabet, padded |
+| `Num` | a number that reads back to the same coefficient and scale. Plain notation with the scale's digits after the point (`12.50`) when the scale is zero or more and at most six zeros follow the point before the first digit; else one digit, the rest after a point, and an exponent: the coefficient 1 and the scale -3 is `1E+3`. A reader takes either notation for any `Num` |
+| `Timestamp` | a string, `2026-10-26T14:30:00.000Z`: UTC, three digits of milliseconds. A reader takes RFC 3339 with any offset and any number of fraction digits, and drops what is finer than a millisecond |
+| `Duration` | a string, an amount and a unit (`"5 m"`, `"165.1 s"`). A reader also takes a number, of milliseconds |
+| `Json` | the value, in place |
+| null | `null` |
+| `[T]` | an array |
+| `Map[K, V]` | an array of `[key, value]` arrays, each key as the key's type is written |
+| a record | an object, each field under the field's name as the model writes the name |
+| an enum's case without fields | a string: the case's name |
+| an enum's case with fields | an object: the member `"case"` with the case's name, and the case's fields beside it |
+| a union | an object of one member: the name of the member's type, then the value |
+
+Writing:
+
+- A writer writes every field of a record: a field that holds its default, and a field that is null.
+- A writer writes no white space.
+
+Reading:
+
+- A reader matches a member's name to a field without regard to letter case.
+- A field the object does not have is given the field's default; a field with no default that is nullable is
+  null; a field with neither is an error.
+- A member the record does not have is an error that says the member's name and the record's fields. A reader
+  can be told to read past such members.
+- The member `"case"` of an enum's case may come anywhere in the object. `case` is not a field's name: the
+  checkpoint language reserves the word.
+- A reader fails at the first problem, and the error says where: the message's name, then the fields down to the
+  value.
+
+Every other choice a reader could make (a string where a number goes, a single value where a list goes, warnings,
+every problem collected) is not in this draft.
+
+## 5. An endpoint
+
+An endpoint is a name, a request type and a response type. The name is the model's namespace, a dot, and the
+endpoint's name with the first letter in upper case: `orders.v2.Place`. A namespace ends in a version (`.v2`); two
+versions of an endpoint are two models.
+
+A call carries the schema hash the request was written under and the schema hash the caller reads the response
+under. How a call travels (the frame, the header, authorization) is the mesh's and is not in this spec.
+
+## 6. The test vectors
+
+A vector is data, in `vectors/`. Every library runs every vector with no generated code, by the type's
+descriptor (section 8). A file is a list of groups, and a group is one type:
+
+    descriptor   the type's descriptor, in the JSON form
+    text, hash   the canonical text and the schema hash a library makes from the descriptor
+    values       each a value in the JSON form as a writer writes the value, and the value's msgpack bytes in hex;
+                 and other JSON texts a reader reads to the same value
+    refused      each an input, in JSON or in msgpack, that a reader refuses, and where the error says the
+                 problem is
+
+A library passes a value when the library reads the JSON into the value, writes the msgpack bytes given, reads
+those bytes back, and writes the JSON given. A library passes a refusal when the library refuses the input and
+the error starts with the place given.
+
+## 7. Not settled
+
+Each of these is something the Go library does one way today with no decision behind it, or does not do.
+
+1. A `Str` that is not valid UTF-8: in msgpack, and in JSON.
+2. An object with two members of one name, or two that differ only in letter case.
+3. A `Map` with one key twice.
+4. Limits: how deep a message nests, and how long a string is.
+5. An `Int` past 2^53 in JSON, for a reader in a browser. The TypeScript library has to hold such a value exactly.
+6. Where a value is narrowed, a reader takes a flag, and the flags are not built. The defaults, which are what
+   a library does today:
+   - a `Timestamp` or a `Duration` finer than a millisecond is cut to the millisecond. The flag's other
+     settings: refuse, round;
+   - a `Num` with digits the type it is read into does not hold (a float, a decimal of fixed precision) is
+     refused. The flag's other settings: round, cut;
+   - a value out of the type's range (an `Int` past 64 bits) is refused, and has no flag.
+7. A `Json` is kept as the text has the value, white space and all: two readers of one message hold one
+   text, and two writers of one value may not write one text.
+8. `Json?`: in the JSON form a `Json` that is null and no `Json` are one text.
+9. A field that is nullable and has a default other than null: a null written in msgpack is read as the
+   default.
+10. Where an error is: each library words the place its own way, and a vector holds only the start of the
+    place.
+11. The text of a `Duration`: the units and the rounding, which are checkpoint's today.
+12. Reading under one schema a message written under another.
+
+## 8. The descriptor
+
+The Go library reads a descriptor, and every vector is run by one. The three points at the section's end are
+not settled.
+
+The canonical text says what the msgpack form depends on and no more. The JSON form depends on three things the
+canonical text does not hold: a field's name as the model writes the name, the name of each member of a union,
+and the value of a default. A *descriptor* holds all of a type: what the canonical text holds, and those three.
+A library that holds a type's descriptor reads and writes both forms of the type with no generated code.
+
+A descriptor is itself a message: a value of the type `Descriptor` below, written in the JSON form or the
+msgpack form like any other message. A library reads a descriptor with the library's own reader.
+
+    record Descriptor { types: [Declared], root: Type }
+
+    record Declared   { name: Str, is: Shape }
+
+    enum Shape {
+      Record(fields: [Field])
+      Enum(cases: [Case])
+      Over(carrier: Type)          -- a type of the model's own over a carrier: an opaque type, a plugged-in type
+    }
+
+    enum Type {
+      Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Null
+      List(of: Type)
+      Map(key: Type, value: Type)
+      Union(members: [Type])
+      Named(name: Str)             -- a type of `types`, by name
+    }
+
+    record Field   { name: Str, type: Type, default: Default? }
+    record Default { value: Json }
+    record Case    { name: Str, fields: [Field]? }
+
+- Every record and every enum is declared once in `types` and named where the record or enum is used. A type
+  that holds itself names itself.
+- A name is written as the model writes the name, with the model's letter case.
+- A default's `value` is the default in the JSON form of the field's type. A field with no default has no
+  `Default`, which is not a `Default` whose value is null.
+- A case with no fields has no `fields`; a case with fields has one field at the least.
+- A union's member has a name: `Named` gives the name, and each other type is named by its word (`Str`, `Int`).
+  A union has no two members of one name. A list, a map or a union is a member only through a declared type,
+  but for `T?`, whose one type needs no name.
+- `Over` is where a type with rules of its own goes. A reader that does not know the type's name reads the
+  carrier.
+
+The canonical text of a descriptor's `root` is the text of section 2, made by these rules: a `Named` is replaced
+by what the name declares (an `Over` by the carrier's text), a name is put in lower case, and a record or enum
+met inside itself is written `^n`. A descriptor's schema hash is the hash of that text, so two descriptors that
+differ only in names' letter case, in type names or in defaults have one hash.
+
+Not settled:
+
+1. (Settled: a union's members are numbered by name, section 2.)
+2. What rules an `Over` states (a range, a length, a scale), and whether the rules are in the descriptor.
+3. How one end hands the other a descriptor: with the first call, or asked for by hash.
+
+## 9. A type of the program's own
+
+Agreed, not built.
+
+A model's type over a carrier (`opaque type JobUid = Str`) can be held in a program as a type of the program's
+own. Two things say how:
+
+- A *mapping*, given to a language's generator and not written in the model: this type of the model is that
+  type of the language. A type with no mapping is held as the carrier's type.
+- Two functions beside the language's type, over the carrier and not over bytes: one makes the type from the
+  carrier and may answer an error, one makes the carrier from the type. A library reads and writes the carrier;
+  generated code calls the two functions, and puts the path on an error.
+
+| Language | The two functions |
+|---|---|
+| Go | `UIDFromWire(string) (UID, error)` and `UIDToWire(UID) string`, in the package of the type |
+| Scala | one instance in the type's companion object |
+| TypeScript | `uidFromWire` and `uidToWire`, exported from the type's module |
+
+For a type of someone else's library, the mapping also names where the two functions are.
+
+Every choice a reader makes on a carrier (section 7, point 6) holds for the type. A type whose JSON form is not
+the carrier's JSON form is not made this way: such a type is the library's own, as `Timestamp` is.

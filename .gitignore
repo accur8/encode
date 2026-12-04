@@ -1,0 +1,8 @@
+.direnv
+/result
+/tmp/
+.DS_Store
+.idea/
+.vscode/
+.metals/
+node_modules/

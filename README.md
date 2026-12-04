@@ -1,0 +1,29 @@
+# Accur8 Encode
+
+One message, read the same in Go, Scala and TypeScript.
+
+Accur8 Encode is the libraries that write and read the types of a checkpoint model in msgpack and in JSON, the spec
+the libraries follow, and the test vectors every library runs.
+
+| Layer | Where | What |
+|---|---|---|
+| The model and the generators | checkpoint programs, outside this repo | read a model, write Go, Scala or TypeScript for each type |
+| The libraries | this repo | the msgpack and JSON readers and writers, one library per language, published as versions |
+| Generated code | each repo that uses a model | thin code per type that calls a library |
+
+First principle: high performance parsing. A parser is native code in each language, and generated code reads a
+message straight from the bytes into the message's type.
+
+## Layout
+
+    spec/       the spec: the types, the canonical text and the schema hash, the msgpack form, the JSON form
+    vectors/    the test vectors, as data files: every library runs every vector
+    num/        the Go library's decimal, the type of a Num
+    *.go        the Go library: the readers and writers generated code calls, and Schema, which reads and
+                writes a type from the type's descriptor with no generated code, the module github.com/accur8/encode (milestone 1)
+    scala/      the Scala library (milestone 2)
+    ts/         the TypeScript library (milestone 2)
+
+## Working here
+
+    nix develop --command go test ./...
