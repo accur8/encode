@@ -267,11 +267,8 @@ func TestJSONReaderRefusals(t *testing.T) {
 	if _, err := NewJSONReader([]byte(` 2]`)).ArrayMore(&first); err == nil || err.Error() != "expected a comma or ] and found a number at byte 1" {
 		t.Fatalf("got %v", err)
 	}
-	for text, want := range map[string]string{`]`: "expected a value and found ']' at byte 0", `{"a": [1, 2}`: "", `[1, 2`: "expected a value and found the end of the text at byte 5", `nul`: "expected a value and found null at byte 0"} {
+	for text, want := range map[string]string{`]`: "expected a value and found ']' at byte 0", `{"a": [1, 2}`: "expected a value and found the end of the text at byte 12", `[1, 2`: "expected a value and found the end of the text at byte 5", `nul`: "expected a value and found null at byte 0"} {
 		err := NewJSONReader([]byte(text)).Skip()
-		if want == "" {
-			continue
-		}
 		if err == nil || err.Error() != want {
 			t.Fatalf("%s: got %v, want %s", text, err, want)
 		}

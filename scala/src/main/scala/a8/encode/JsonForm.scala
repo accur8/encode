@@ -280,9 +280,32 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   def skip(): Unit = {
     space()
     if (i >= b.length) throw not("a value")
+    val start = i
     val end = Prims.jsonEnd(b, i, b.length)
-    if (end < 0) throw new EncodeException(s"the value at byte $i is not JSON")
+    if (end < 0) {
+      span()
+      throw new EncodeException(s"the value at byte $start is not JSON")
+    }
     i = end
+  }
+
+  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, for
+    * skip's error to say, as the Go library's reader says.
+    */
+  private def span(): Unit = {
+    var depth = 0
+    while (true) {
+      space()
+      if (i >= b.length) throw not("a value")
+      val c = b(i)
+      if (c == '{' || c == '[') { depth += 1; i += 1 }
+      else if (c == '}' || c == ']') { if (depth == 0) throw not("a value"); depth -= 1; i += 1 }
+      else if (c == ',' || c == ':') { if (depth == 0) throw not("a value"); i += 1 }
+      else if (c == '"') text("a string")
+      else if (c == '-' || (c >= '0' && c <= '9')) number()
+      else if (!word("true") && !word("false") && !word("null")) throw not("a value")
+      if (depth == 0) return
+    }
   }
 
   /** The opening of an array. arrayMore is next, before each value. */

@@ -403,9 +403,39 @@ export class JsonReader {
   skip(): void {
     this.space();
     if (this.i >= this.s.length) throw this.not("a value");
+    const start = this.i;
     const end = jsonEnd(this.s, this.i);
-    if (end < 0) throw new EncodeError(`the value at byte ${this.i} is not JSON`);
+    if (end < 0) {
+      this.span();
+      throw new EncodeError(`the value at byte ${start} is not JSON`);
+    }
     this.i = end;
+  }
+
+  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, for
+   * skip's error to say, as the Go library's reader says.
+   */
+  private span(): void {
+    let depth = 0;
+    for (;;) {
+      this.space();
+      const c = this.s[this.i];
+      if (c === undefined) throw this.not("a value");
+      if (c === "{" || c === "[") {
+        depth++;
+        this.i++;
+      } else if (c === "}" || c === "]") {
+        if (depth === 0) throw this.not("a value");
+        depth--;
+        this.i++;
+      } else if (c === "," || c === ":") {
+        if (depth === 0) throw this.not("a value");
+        this.i++;
+      } else if (c === '"') this.text("a string");
+      else if (c === "-" || (c >= "0" && c <= "9")) this.number();
+      else if (!this.word("true") && !this.word("false") && !this.word("null")) throw this.not("a value");
+      if (depth === 0) return;
+    }
   }
 
   /** The opening of an array. arrayMore is next, before each value. */
