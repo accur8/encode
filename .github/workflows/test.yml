@@ -17,10 +17,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
-      # Ubuntu 24.04 keeps a program from making a user namespace, which WebKit's sandbox (bubblewrap) makes.
-      - name: let WebKit's sandbox make a user namespace
-        if: matrix.library == 'ts-browser'
-        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: test
         env:
           DEBUG: ${{ matrix.library == 'ts-browser' && 'pw:browser' || '' }}

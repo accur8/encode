@@ -16,11 +16,17 @@
         };
         # The TypeScript library's tests in Chromium, Firefox and WebKit (ts/browser/run.ts). playwright-core in
         # ts/package.json is held to the version of these browsers.
-        browser = pkgs.mkShell {
+        browser = pkgs.mkShell ({
           inputsFrom = [ default ];
           PLAYWRIGHT_BROWSERS_PATH = "${pkgs.playwright-driver.browsers}";
           PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS = "true";
-        };
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # WebKit draws through EGL, and on a Linux that is not NixOS finds no driver it can load: nixpkgs' Mesa,
+          # which draws in software where there is no GPU.
+          __EGL_VENDOR_LIBRARY_DIRS = "${pkgs.mesa}/share/glvnd/egl_vendor.d";
+          LIBGL_DRIVERS_PATH = "${pkgs.mesa}/lib/dri";
+          GBM_BACKENDS_PATH = "${pkgs.mesa}/lib/gbm";
+        });
       });
     };
 }
