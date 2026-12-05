@@ -171,9 +171,33 @@ export function parseDuration(text: string): number {
 
 /** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */
 export function timestampText(t: Date): string {
-  if (Number.isNaN(t.getTime())) throw new EncodeError("the Date is not a time, and a Timestamp is one");
-  return t.toISOString();
+  const ms = t.getTime();
+  if (Number.isNaN(ms)) throw new EncodeError("the Date is not a time, and a Timestamp is one");
+  const days = Math.floor(ms / 86400000);
+  const ofDay = ms - days * 86400000;
+  // The date of a count of days since 1970, in the calendar of today run back and forward without end.
+  const z = days + 719468;
+  const era = Math.floor(z / 146097);
+  const dayOfEra = z - era * 146097;
+  const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365);
+  const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+  const mp = Math.floor((5 * dayOfYear + 2) / 153);
+  const month = mp < 10 ? mp + 3 : mp - 9;
+  const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
+  // A year of other than four digits is written as Date writes one.
+  if (year < 0 || year > 9999) return t.toISOString();
+  const day = dayOfYear - Math.floor((153 * mp + 2) / 5) + 1;
+  const second = Math.floor(ofDay / 1000);
+  const milli = ofDay - second * 1000;
+  return (
+    TWO_DIGITS[Math.floor(year / 100)]! + TWO_DIGITS[year % 100]! + "-" + TWO_DIGITS[month]! + "-" + TWO_DIGITS[day]! + "T" +
+    TWO_DIGITS[Math.floor(second / 3600)]! + ":" + TWO_DIGITS[Math.floor(second / 60) % 60]! + ":" + TWO_DIGITS[second % 60]! + "." +
+    (milli < 10 ? "00" : milli < 100 ? "0" : "") + milli + "Z"
+  );
 }
+
+// "00" to "99"
+const TWO_DIGITS: string[] = Array.from({ length: 100 }, (_, i) => String(i).padStart(2, "0"));
 
 /** The milliseconds since 1970 of a Timestamp written in s from `from` up to `to`: a date, T, a time with
  * seconds, an optional fraction of any length, and Z or an offset (RFC 3339, the year in four digits). A part
@@ -194,7 +218,7 @@ export function timestampMillis(s: string, from: number, to: number): number {
   const hour = two(11);
   const minute = two(14);
   const second = two(17);
-  if (century < 0 || yearOfCentury < 0 || s[from + 4] !== "-" || s[from + 7] !== "-" || s[from + 10] !== "T" || s[from + 13] !== ":" || s[from + 16] !== ":") return NaN;
+  if (century < 0 || yearOfCentury < 0 || s.charCodeAt(from + 4) !== 45 || s.charCodeAt(from + 7) !== 45 || s.charCodeAt(from + 10) !== 84 || s.charCodeAt(from + 13) !== 58 || s.charCodeAt(from + 16) !== 58) return NaN;
   const year = century * 100 + yearOfCentury;
   if (month < 1 || month > 12 || day < 1 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return NaN;
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -202,7 +226,7 @@ export function timestampMillis(s: string, from: number, to: number): number {
   if (day > daysInMonth) return NaN;
   let i = from + 19;
   let millis = 0;
-  if (s[i] === ".") {
+  if (s.charCodeAt(i) === 46) {
     i++;
     let digits = 0;
     for (; i < to; i++) {
@@ -215,13 +239,14 @@ export function timestampMillis(s: string, from: number, to: number): number {
     for (; digits < 3; digits++) millis *= 10;
   }
   let offset = 0;
-  if (i + 1 === to && s[i] === "Z") {
-    // UTC
-  } else if (i + 6 === to && (s[i] === "+" || s[i] === "-") && s[i + 3] === ":") {
+  const zone = s.charCodeAt(i);
+  if (i + 1 === to && zone === 90) {
+    // Z: UTC
+  } else if (i + 6 === to && (zone === 43 || zone === 45) && s.charCodeAt(i + 3) === 58) {
     const hours = two(i - from + 1);
     const minutes = two(i - from + 4);
     if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return NaN;
-    offset = (hours * 3600 + minutes * 60) * (s[i] === "-" ? -1 : 1);
+    offset = (hours * 3600 + minutes * 60) * (zone === 45 ? -1 : 1);
   } else return NaN;
   // The count of days since 1970 of a date.
   const y = month <= 2 ? year - 1 : year;

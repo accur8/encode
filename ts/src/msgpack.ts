@@ -346,16 +346,17 @@ export class Reader {
     const from = this.i;
     if (b.length - from < n) throw new EncodeError(`the message ends inside a string of ${n} bytes at byte ${from}`);
     this.i = from + n;
-    // A short string of ASCII is made from its chars, which is faster than a decoder's call.
-    if (n <= 24) {
-      let out = "";
-      let k = from;
-      for (; k < from + n; k++) {
-        const ch = b[k]!;
+    // A short string of ASCII is made from its chars in one call, which is several times faster than a
+    // decoder's call.
+    if (n <= 32) {
+      const chars = new Array<number>(n);
+      let k = 0;
+      for (; k < n; k++) {
+        const ch = b[from + k]!;
         if (ch >= 0x80) break;
-        out += String.fromCharCode(ch);
+        chars[k] = ch;
       }
-      if (k === from + n) return out;
+      if (k === n) return String.fromCharCode.apply(null, chars);
     }
     return decoder.decode(b.subarray(from, from + n));
   }

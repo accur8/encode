@@ -80,3 +80,45 @@ is matched against the bytes of the text, where a String was made for each name.
 
 What the numbers do not say: the same as for the Go library, above. The two tables of this file are two
 languages on one machine and are not a comparison of the languages.
+
+## The TypeScript library
+
+The same message, in `ts/bench`, each codec called for a second five times after a warm up, the least time kept:
+
+    encode-msgpack, encode-json         a codec as a generator writes one (order.ts, written by hand)
+    schema-msgpack, schema-json         the library's Schema, from the message's descriptor, no generated code
+    msgpack-library                     @msgpack/msgpack, on the message as a plain object
+    JSON.stringify, JSON.parse          the engine's own, on the message as a plain object
+
+    nix develop --command bash -c 'cd ts && npm ci && npm run bench'
+
+### 2026-12-05, Apple M1 Max, Node 24.22.3
+
+| Write | ns |
+|---|---|
+| encode-msgpack | 435 |
+| encode-json | 1581 |
+| schema-msgpack | 1845 |
+| schema-json | 2323 |
+| msgpack-library | 2411 |
+| JSON.stringify | 1842 |
+
+| Read | ns |
+|---|---|
+| encode-msgpack | 787 |
+| encode-json | 2794 |
+| schema-msgpack | 2131 |
+| schema-json | 6524 |
+| msgpack-library | 2362 |
+| JSON.parse | 1471 |
+
+Reading JSON is the one place a baseline is faster: `JSON.parse` is the engine's own code, and reads the
+message in about half the time of the codec. The two do not do the same work: the codec answers a message with
+a `Date` and a `Map` and has checked every field's type and that no field is missing, where `JSON.parse`
+answers the text's own strings and numbers with nothing checked.
+
+The first measurement had encode-json writing in 2014 ns and encode-msgpack reading in 1227 ns. What changed:
+a Timestamp is written by arithmetic, where `Date.toISOString` took 458 ns; and a short string is made from
+its bytes in one call, where each char was added to the string in turn.
+
+There is no protobuf baseline here, as there is for Go and for Scala.

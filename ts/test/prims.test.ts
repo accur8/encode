@@ -181,7 +181,13 @@ test("a Timestamp's date and time are held to the calendar", () => {
   for (let day = -200 * 366; day < 200 * 366; day++) {
     const t = new Date(day * 86400000 + 43200123);
     assert.equal(parseTimestamp(t.toISOString())?.getTime(), t.getTime());
+    assert.equal(timestampText(t), t.toISOString());
   }
+  // a year of other than four digits is written as Date writes one
+  assert.equal(timestampText(new Date(-62198755200000)), "-000001-01-01T00:00:00.000Z");
+  assert.equal(timestampText(new Date(253402300800000)), "+010000-01-01T00:00:00.000Z");
+  assert.equal(timestampText(new Date(-1)), "1969-12-31T23:59:59.999Z");
+  refused("a Date that is no time", "is not a time", () => timestampText(new Date(NaN)));
 });
 
 test("an Int in every msgpack width, as a number and as a bigint", () => {

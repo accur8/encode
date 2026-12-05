@@ -17,15 +17,18 @@ import { EncodeError, Json, Num, at, base64, durationOfNumber, durationText, jso
 const INT64_MAX = 9223372036854775807n;
 const INT64_MIN = -9223372036854775808n;
 
-// A char a JSON string writes with a backslash: a quote, a backslash, or a control character.
-const NEEDS_ESCAPE = /["\\\u0000-\u001f]/;
-
 /** s as a JSON string. */
 export function jsonString(s: string): string {
-  if (!NEEDS_ESCAPE.test(s)) return '"' + s + '"';
+  // Most strings have no char a JSON string writes with a backslash: a quote, a backslash, a control character.
+  let i = 0;
+  for (; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 0x20 || c === 34 || c === 92) break;
+  }
+  if (i === s.length) return '"' + s + '"';
   let out = '"';
   let start = 0;
-  for (let i = 0; i < s.length; i++) {
+  for (; i < s.length; i++) {
     const c = s.charCodeAt(i);
     if (c >= 0x20 && c !== 34 && c !== 92) continue;
     out += s.slice(start, i);
