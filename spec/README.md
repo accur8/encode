@@ -228,3 +228,85 @@ Each of these is something the Go library does one way today with no decision be
     milliseconds either side of 1970. All three refuse a `Duration` longer than the Go library's in the JSON
     form. In the msgpack form the TypeScript library refuses one too and refuses a `Timestamp` past a `Date`;
     the Scala library reads both; the Go library reads a longer `Duration` as a wrong value.
+
+## 8. The descriptor
+
+The Go library reads a descriptor, and every vector is run by one. The three points at the section's end are
+not settled.
+
+The canonical text says what the msgpack form depends on and no more. The JSON form depends on three things the
+canonical text does not hold: a field's name as the model writes the name, the name of each member of a union,
+and the value of a default. A *descriptor* holds all of a type: what the canonical text holds, and those three.
+A library that holds a type's descriptor reads and writes both forms of the type with no generated code.
+
+A descriptor is itself a message: a value of the type `Descriptor` below, written in the JSON form or the
+msgpack form like any other message. A library reads a descriptor with the library's own reader.
+
+    record Descriptor { types: [Declared], root: Type }
+
+    record Declared   { name: Str, is: Shape }
+
+    enum Shape {
+      Record(fields: [Field])
+      Enum(cases: [Case])
+      Over(carrier: Type)          -- a type of the model's own over a carrier: an opaque type, a plugged-in type
+    }
+
+    enum Type {
+      Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Null
+      List(of: Type)
+      Map(key: Type, value: Type)
+      Union(members: [Type])
+      Named(name: Str)             -- a type of `types`, by name
+    }
+
+    record Field   { name: Str, type: Type, default: Default? }
+    record Default { value: Json }
+    record Case    { name: Str, fields: [Field]? }
+
+- Every record and every enum is declared once in `types` and named where the record or enum is used. A type
+  that holds itself names itself.
+- A name is written as the model writes the name, with the model's letter case.
+- A default's `value` is the default in the JSON form of the field's type. A field with no default has no
+  `Default`, which is not a `Default` whose value is null.
+- A case with no fields has no `fields`; a case with fields has one field at the least.
+- A union's member has a name: `Named` gives the name, and each other type is named by its word (`Str`, `Int`).
+  A union has no two members of one name. A list, a map or a union is a member only through a declared type,
+  but for `T?`, whose one type needs no name.
+- `Over` is where a type with rules of its own goes. A reader that does not know the type's name reads the
+  carrier.
+
+The canonical text of a descriptor's `root` is the text of section 2, made by these rules: a `Named` is replaced
+by what the name declares (an `Over` by the carrier's text), a name is put in lower case, and a record or enum
+met inside itself is written `^n`. A descriptor's schema hash is the hash of that text, so two descriptors that
+differ only in names' letter case, in type names or in defaults have one hash.
+
+Not settled:
+
+1. (Settled: a union's members are numbered by name, section 2.)
+2. What rules an `Over` states (a range, a length, a scale), and whether the rules are in the descriptor.
+3. How one end hands the other a descriptor: with the first call, or asked for by hash.
+
+## 9. A type of the program's own
+
+Agreed, not built.
+
+A model's type over a carrier (`opaque type JobUid = Str`) can be held in a program as a type of the program's
+own. Two things say how:
+
+- A *mapping*, given to a language's generator and not written in the model: this type of the model is that
+  type of the language. A type with no mapping is held as the carrier's type.
+- Two functions beside the language's type, over the carrier and not over bytes: one makes the type from the
+  carrier and may answer an error, one makes the carrier from the type. A library reads and writes the carrier;
+  generated code calls the two functions, and puts the path on an error.
+
+| Language | The two functions |
+|---|---|
+| Go | `UIDFromWire(string) (UID, error)` and `UIDToWire(UID) string`, in the package of the type |
+| Scala | one instance in the type's companion object |
+| TypeScript | `uidFromWire` and `uidToWire`, exported from the type's module |
+
+For a type of someone else's library, the mapping also names where the two functions are.
+
+Every choice a reader makes on a carrier (section 7, point 6) holds for the type. A type whose JSON form is not
+the carrier's JSON form is not made this way: such a type is the library's own, as `Timestamp` is.
