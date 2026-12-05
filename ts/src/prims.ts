@@ -1,0 +1,406 @@
+// The types of the model that are not a type of the TypeScript language, and the rules of their text
+// (spec/README.md, sections 3 and 4):
+//
+//   Int        number where a number holds the Int exactly, and bigint for every Int: an Int is 64 bits
+//   Num        Num: a coefficient and a scale, both held, so 1.5 and 1.50 are two Nums that are equal as numbers
+//   Bytes      Uint8Array
+//   Timestamp  Date, which is to the millisecond
+//   Duration   a number of milliseconds
+//   Json       Json: any JSON value, held as the value's text
+
+/** EncodeError is every error of this library: a message that is refused, or a value a writer cannot write. The
+ * message says where: the record, then the fields down to the value.
+ */
+export class EncodeError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EncodeError";
+  }
+
+  /** The same error, met at `where`. */
+  at(where: string): EncodeError {
+    return new EncodeError(where + ": " + this.message);
+  }
+}
+
+/** Runs read, and gives an EncodeError read throws the place `where`. */
+export function at<T>(where: string, read: () => T): T {
+  try {
+    return read();
+  } catch (e) {
+    throw e instanceof EncodeError ? e.at(where) : e;
+  }
+}
+
+/** Json is any JSON value, held as the value's text. */
+export class Json {
+  constructor(readonly text: string) {}
+}
+
+/** Whether text is a decimal number as JSON writes one: an optional minus, digits with no leading zero, an
+ * optional fraction, an optional exponent.
+ */
+export function isNum(text: string): boolean {
+  return /^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$/.test(text);
+}
+
+const INT32_MAX = 2147483647;
+const INT32_MIN = -2147483648;
+
+/** Num is a decimal, exact: a coefficient and a scale. 12.50 is the coefficient 1250 and the scale 2. */
+export class Num {
+  constructor(readonly coefficient: bigint, readonly scale: number) {
+    if (!Number.isInteger(scale) || scale > INT32_MAX || scale < INT32_MIN) throw new EncodeError(`the scale ${scale} is past what a scale holds, 32 bits`);
+  }
+
+  /** The Num of a decimal's text, as JSON writes a number: "-12.50", "1.5E+3". */
+  static parse(text: string): Num {
+    if (!isNum(text)) throw new EncodeError(`"${text}" is not a Num: a Num is written like -12.50`);
+    let mantissa = text;
+    let scale = 0n;
+    const e = text.search(/[eE]/);
+    if (e >= 0) {
+      scale = -BigInt(text.slice(e + 1));
+      mantissa = text.slice(0, e);
+    }
+    const point = mantissa.indexOf(".");
+    if (point >= 0) {
+      scale += BigInt(mantissa.length - point - 1);
+      mantissa = mantissa.slice(0, point) + mantissa.slice(point + 1);
+    }
+    if (scale > BigInt(INT32_MAX) || scale < BigInt(INT32_MIN)) throw new EncodeError(`the Num ${text}: the scale ${scale} is past what a scale holds, 32 bits`);
+    return new Num(BigInt(mantissa), Number(scale));
+  }
+
+  /** The Num as a number that reads back to the same coefficient and scale. The number is in plain notation,
+   * the scale's digits after the point (12.50), when the scale is zero or more and the number has at most six
+   * zeros after the point before the first digit; else with an exponent (1E+3, 1.5E-9).
+   */
+  toString(): string {
+    const negative = this.coefficient < 0n;
+    const digits = (negative ? -this.coefficient : this.coefficient).toString();
+    const sign = negative ? "-" : "";
+    if (this.scale === 0) return sign + digits;
+    // exponent is the power of ten of the first digit.
+    const exponent = digits.length - 1 - this.scale;
+    if (this.scale > 0 && exponent >= -6) {
+      const padded = digits.padStart(this.scale + 1, "0");
+      return sign + padded.slice(0, padded.length - this.scale) + "." + padded.slice(padded.length - this.scale);
+    }
+    return sign + digits[0] + (digits.length > 1 ? "." + digits.slice(1) : "") + "E" + (exponent >= 0 ? "+" : "") + exponent;
+  }
+
+  /** Whether the two hold one coefficient and one scale. */
+  equals(other: Num): boolean {
+    return this.coefficient === other.coefficient && this.scale === other.scale;
+  }
+}
+
+/** The largest number of milliseconds a Duration holds in every library: the Go library holds a Duration in
+ * nanoseconds, in 64 bits.
+ */
+export const MAX_DURATION_MILLIS = 9223372036854;
+
+/** amount times unit, in whole milliseconds, a part of a millisecond dropped; undefined when the product is
+ * longer than a Duration holds. amount is a decimal's text (isNum) and unit is how many milliseconds one of the
+ * amount's unit is.
+ */
+function millisOf(amount: string, unit: number): number | undefined {
+  let mantissa = amount;
+  let exponent = 0;
+  const e = amount.search(/[eE]/);
+  if (e >= 0) {
+    const written = amount.slice(e + 1);
+    if (written.replace(/^[+-]?0*/, "").length > 2) return undefined;
+    exponent = Number(written);
+    if (exponent > 30 || exponent < -30) return undefined;
+    mantissa = amount.slice(0, e);
+  }
+  const point = mantissa.indexOf(".");
+  if (point >= 0) {
+    exponent -= mantissa.length - point - 1;
+    mantissa = mantissa.slice(0, point) + mantissa.slice(point + 1);
+  }
+  if (mantissa.length > 60) return undefined;
+  let value = BigInt(mantissa) * BigInt(unit);
+  const scale = 10n ** BigInt(Math.abs(exponent));
+  // A bigint's division drops the part of a millisecond toward zero.
+  value = exponent >= 0 ? value * scale : value / scale;
+  if (value > BigInt(MAX_DURATION_MILLIS) || value < -BigInt(MAX_DURATION_MILLIS)) return undefined;
+  return Number(value);
+}
+
+/** The Duration, in milliseconds, of a number of milliseconds written as a JSON number, when a Duration holds
+ * the number.
+ */
+export function durationOfNumber(text: string): number | undefined {
+  return isNum(text) ? millisOf(text, 1) : undefined;
+}
+
+const durationUnits: Record<string, number> = { ms: 1, s: 1000, m: 60000, h: 3600000 };
+
+/** A Duration as text that parseDuration reads back: a whole number of the largest of h, m and s that divides
+ * the duration ("2 h", "90 m", "45 s"), else seconds with the milliseconds as decimals when the duration is a
+ * second or more ("165.1 s"), else milliseconds ("250 ms"). Zero is "0 s".
+ */
+export function durationText(millis: number): string {
+  const ms = Math.trunc(millis);
+  if (ms === 0) return "0 s";
+  if (ms % 3600000 === 0) return `${ms / 3600000} h`;
+  if (ms % 60000 === 0) return `${ms / 60000} m`;
+  if (ms % 1000 === 0) return `${ms / 1000} s`;
+  const abs = Math.abs(ms);
+  if (abs < 1000) return `${ms} ms`;
+  const fraction = String(abs % 1000).padStart(3, "0").replace(/0+$/, "");
+  return `${ms < 0 ? "-" : ""}${Math.trunc(abs / 1000)}.${fraction} s`;
+}
+
+/** A Duration written as text: a decimal amount, white space, and a unit (ms, s, m or h), like "165.1 s". The
+ * answer is in milliseconds. The amount is exact, so 165.1 s is 165100 ms; a part of a millisecond is dropped.
+ */
+export function parseDuration(text: string): number {
+  const parts = text.trim().split(/\s+/);
+  if (parts.length !== 2 || parts[0] === "") throw new EncodeError(`a Duration is an amount and a unit (ms, s, m or h), like "165.1 s", not "${text}"`);
+  const unit = Object.hasOwn(durationUnits, parts[1]!) ? durationUnits[parts[1]!] : undefined;
+  if (unit === undefined) throw new EncodeError(`the Duration "${text}": the unit "${parts[1]}" is not one of ms, s, m or h`);
+  if (!isNum(parts[0]!)) throw new EncodeError(`the Duration "${text}": the amount "${parts[0]}" is not a number`);
+  const millis = millisOf(parts[0]!, unit);
+  if (millis === undefined) throw new EncodeError(`the Duration "${text}" is longer than a Duration holds`);
+  return millis;
+}
+
+/** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */
+export function timestampText(t: Date): string {
+  if (Number.isNaN(t.getTime())) throw new EncodeError("the Date is not a time, and a Timestamp is one");
+  return t.toISOString();
+}
+
+/** The milliseconds since 1970 of a Timestamp written in s from `from` up to `to`: a date, T, a time with
+ * seconds, an optional fraction of any length, and Z or an offset (RFC 3339, the year in four digits). A part
+ * finer than the millisecond is dropped. NaN when the text is not one.
+ */
+export function timestampMillis(s: string, from: number, to: number): number {
+  if (to - from < 20) return NaN;
+  // two digits at from + at, or -1
+  const two = (at: number): number => {
+    const hi = s.charCodeAt(from + at) - 48;
+    const lo = s.charCodeAt(from + at + 1) - 48;
+    return hi < 0 || hi > 9 || lo < 0 || lo > 9 ? -1 : hi * 10 + lo;
+  };
+  const century = two(0);
+  const yearOfCentury = two(2);
+  const month = two(5);
+  const day = two(8);
+  const hour = two(11);
+  const minute = two(14);
+  const second = two(17);
+  if (century < 0 || yearOfCentury < 0 || s[from + 4] !== "-" || s[from + 7] !== "-" || s[from + 10] !== "T" || s[from + 13] !== ":" || s[from + 16] !== ":") return NaN;
+  const year = century * 100 + yearOfCentury;
+  if (month < 1 || month > 12 || day < 1 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return NaN;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = month === 2 ? (leap ? 29 : 28) : month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+  if (day > daysInMonth) return NaN;
+  let i = from + 19;
+  let millis = 0;
+  if (s[i] === ".") {
+    i++;
+    let digits = 0;
+    for (; i < to; i++) {
+      const d = s.charCodeAt(i) - 48;
+      if (d < 0 || d > 9) break;
+      if (digits < 3) millis = millis * 10 + d;
+      digits++;
+    }
+    if (digits === 0) return NaN;
+    for (; digits < 3; digits++) millis *= 10;
+  }
+  let offset = 0;
+  if (i + 1 === to && s[i] === "Z") {
+    // UTC
+  } else if (i + 6 === to && (s[i] === "+" || s[i] === "-") && s[i + 3] === ":") {
+    const hours = two(i - from + 1);
+    const minutes = two(i - from + 4);
+    if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return NaN;
+    offset = (hours * 3600 + minutes * 60) * (s[i] === "-" ? -1 : 1);
+  } else return NaN;
+  // The count of days since 1970 of a date.
+  const y = month <= 2 ? year - 1 : year;
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5) + day - 1;
+  const days = era * 146097 + (yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear) - 719468;
+  return (days * 86400 + hour * 3600 + minute * 60 + second - offset) * 1000 + millis;
+}
+
+/** A Timestamp written as text, with any offset, space around the text allowed; undefined when the text is not
+ * one. A part finer than the millisecond is dropped.
+ */
+export function parseTimestamp(text: string): Date | undefined {
+  const trimmed = text.trim();
+  const millis = timestampMillis(trimmed, 0, trimmed.length);
+  return Number.isNaN(millis) ? undefined : new Date(millis);
+}
+
+function isSpace(c: number): boolean {
+  return c === 32 || c === 9 || c === 10 || c === 13;
+}
+
+/** Where the JSON value that begins at s[from] ends, or -1 when the text from there is not one JSON value by
+ * JSON's grammar. No space before the value is read. The value's nesting is held in a stack of its own, so a
+ * value nested deep does not use the call stack.
+ */
+export function jsonEnd(s: string, from: number): number {
+  const to = s.length;
+  let i = from;
+  const stack: boolean[] = []; // true: an object. false: an array.
+  const space = (): void => {
+    while (i < to && isSpace(s.charCodeAt(i))) i++;
+  };
+  const string = (): boolean => {
+    if (s.charCodeAt(i) !== 34) return false;
+    i++;
+    while (i < to) {
+      const c = s.charCodeAt(i);
+      if (c === 34) {
+        i++;
+        return true;
+      }
+      if (c < 0x20) return false;
+      if (c === 92) {
+        i++;
+        const e = s[i];
+        if (e === "u") {
+          if (!/^[0-9a-fA-F]{4}$/.test(s.slice(i + 1, i + 5))) return false;
+          i += 4;
+        } else if (e === undefined || !'"\\/bfnrt'.includes(e)) return false;
+      }
+      i++;
+    }
+    return false;
+  };
+  const number = /-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?/y;
+  const word = (w: string): boolean => {
+    if (!s.startsWith(w, i)) return false;
+    i += w.length;
+    return true;
+  };
+  // key reads an object's member name and the colon.
+  const key = (): boolean => {
+    space();
+    if (!string()) return false;
+    space();
+    if (s[i] !== ":") return false;
+    i++;
+    return true;
+  };
+  for (;;) {
+    // a value is next
+    space();
+    if (i >= to) return -1;
+    let opened = false;
+    const c = s[i];
+    if (c === "{") {
+      i++;
+      space();
+      if (s[i] === "}") i++;
+      else {
+        stack.push(true);
+        if (!key()) return -1;
+        opened = true;
+      }
+    } else if (c === "[") {
+      i++;
+      space();
+      if (s[i] === "]") i++;
+      else {
+        stack.push(false);
+        opened = true;
+      }
+    } else if (c === '"') {
+      if (!string()) return -1;
+    } else if (c === "t") {
+      if (!word("true")) return -1;
+    } else if (c === "f") {
+      if (!word("false")) return -1;
+    } else if (c === "n") {
+      if (!word("null")) return -1;
+    } else {
+      number.lastIndex = i;
+      if (!number.test(s)) return -1;
+      i = number.lastIndex;
+    }
+    // a value has ended: close every container the value ends, up to the next value
+    let more = opened;
+    while (!more) {
+      if (stack.length === 0) return i;
+      space();
+      if (i >= to) return -1;
+      const d = s[i];
+      const inObject = stack[stack.length - 1]!;
+      if (d === ",") {
+        i++;
+        if (inObject && !key()) return -1;
+        more = true;
+      } else if (d === (inObject ? "}" : "]")) {
+        i++;
+        stack.pop();
+      } else return -1;
+    }
+  }
+}
+
+/** Whether text is one JSON value, space around the value allowed. */
+export function isJson(text: string): boolean {
+  let from = 0;
+  while (from < text.length && isSpace(text.charCodeAt(from))) from++;
+  let end = jsonEnd(text, from);
+  if (end < 0) return false;
+  while (end < text.length && isSpace(text.charCodeAt(end))) end++;
+  return end === text.length;
+}
+
+const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+const BASE64_OF = new Int8Array(128).fill(-1);
+for (let i = 0; i < 64; i++) BASE64_OF[BASE64.charCodeAt(i)] = i;
+
+/** Bytes as base64, the padding with it. */
+export function base64(v: Uint8Array): string {
+  let out = "";
+  let i = 0;
+  for (; i + 2 < v.length; i += 3) {
+    const n = (v[i]! << 16) | (v[i + 1]! << 8) | v[i + 2]!;
+    out += BASE64[n >> 18]! + BASE64[(n >> 12) & 63]! + BASE64[(n >> 6) & 63]! + BASE64[n & 63]!;
+  }
+  if (i + 1 === v.length) {
+    const n = v[i]! << 16;
+    out += BASE64[n >> 18]! + BASE64[(n >> 12) & 63]! + "==";
+  } else if (i + 2 === v.length) {
+    const n = (v[i]! << 16) | (v[i + 1]! << 8);
+    out += BASE64[n >> 18]! + BASE64[(n >> 12) & 63]! + BASE64[(n >> 6) & 63]! + "=";
+  }
+  return out;
+}
+
+/** The bytes of base64 text written whole, the padding with it; undefined when the text is not base64. */
+export function unbase64(text: string): Uint8Array | undefined {
+  const n = text.length;
+  if (n % 4 !== 0) return undefined;
+  const padding = n === 0 ? 0 : text[n - 1] !== "=" ? 0 : text[n - 2] !== "=" ? 1 : 2;
+  const out = new Uint8Array((n / 4) * 3 - padding);
+  let p = 0;
+  for (let i = 0; i < n; i += 4) {
+    let bits = 0;
+    const last = i + 4 === n;
+    for (let k = 0; k < 4; k++) {
+      const c = text.charCodeAt(i + k);
+      const padded = last && k >= 4 - padding;
+      const d = padded ? 0 : c < 128 ? BASE64_OF[c]! : -1;
+      if (d < 0) return undefined;
+      bits = (bits << 6) | d;
+    }
+    out[p++] = bits >> 16;
+    if (!(last && padding === 2)) out[p++] = (bits >> 8) & 0xff;
+    if (!(last && padding >= 1)) out[p++] = bits & 0xff;
+  }
+  return out;
+}

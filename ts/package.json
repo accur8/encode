@@ -1,0 +1,17 @@
+{
+  "name": "@accur8/encode",
+  "version": "0.1.0",
+  "description": "Accur8 Encode: write and read typed messages in msgpack and JSON. The TypeScript library.",
+  "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "files": ["dist/src"],
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "tsc -p . && node --test \"dist/test/*.test.js\""
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}
