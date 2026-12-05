@@ -142,10 +142,7 @@ object Prims {
   private val durationUnits = Map("ms" -> 1L, "s" -> 1000L, "m" -> 60000L, "h" -> 3600000L)
 
   /** A Duration in whole milliseconds, a part of a millisecond dropped. */
-  def millis(d: Duration): Long = {
-    val floor = d.toMillis
-    if (d.isNegative && d.getNano % 1000000 != 0) floor + 1 else floor
-  }
+  def millis(d: Duration): Long = d.toMillis // toMillis drops the part toward zero
 
   /** A Duration as text that parseDuration reads back: a whole number of the largest of h, m and s that divides
     * the duration ("2 h", "90 m", "45 s"), else seconds with the milliseconds as decimals when the duration is a
