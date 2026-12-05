@@ -13,7 +13,8 @@ The module is apart from the library's, so the library takes on no dependency fo
 
 ## 2026-11-29, Apple M1 Max, Go 1.26.11
 
-The message is 200 bytes in msgpack and 564 in JSON.
+The message is 216 bytes in msgpack and 591 in JSON. (This file said 200 and 564 until 2026-12-05: those
+are the sizes with one tag, which the test of the codec uses, and the message measured has three.)
 
 | Write | ns | allocations |
 |---|---|---|
@@ -36,3 +37,46 @@ The message is 200 bytes in msgpack and 564 in JSON.
 What the numbers do not say: the codec is written by hand in the shape of generated code and is not a
 generator's output; the measurement is one message on one machine; and protobuf is the standard Go
 implementation, not a generator of faster code such as vtprotobuf.
+
+## The Scala library
+
+The same message, in `scala/bench`, under JMH:
+
+    encode-msgpack, encode-json         a codec as a generator writes one (OrderCodec in Order.scala, written by hand)
+    schema-msgpack, schema-json         the library's Schema, from the message's descriptor, no generated code
+    protobuf                            protobuf-java, the same message as orderpb/order.proto
+    jackson                             jackson-module-scala, binding a case class
+
+    nix develop --command bash -c 'cd scala && sbt "bench/Jmh/run -prof gc"'
+
+### 2026-12-05, Apple M1 Max, JDK 21.0.13, Scala 3.8.4
+
+| Write | ns | bytes allocated |
+|---|---|---|
+| encode-msgpack | 218 | 72 |
+| encode-json | 623 | 112 |
+| schema-msgpack | 515 | 936 |
+| schema-json | 844 | 2904 |
+| protobuf | 497 | 816 |
+| jackson | 1109 | 1888 |
+
+| Read | ns | bytes allocated |
+|---|---|---|
+| encode-msgpack | 274 | 1504 |
+| encode-json | 1157 | 1656 |
+| schema-msgpack | 546 | 2528 |
+| schema-json | 3258 | 5880 |
+| protobuf | 895 | 2600 |
+| jackson | 2463 | 5056 |
+
+The two writers of the codec write into a buffer used again for each message, as the Go benchmark's do; the
+Schema's and the baselines' answer a new array each time.
+
+The first measurement of this library, before any work on speed, had encode-msgpack writing in 514 ns and
+encode-json reading in 3664 ns. What changed: a string's chars are copied to an array once and walked there,
+where each `String.charAt` was a call; a Timestamp is written and read by arithmetic in place, where
+`java.time`'s formatter and parser were used; an Int's digits are read and written in place; and a field's name
+is matched against the bytes of the text, where a String was made for each name.
+
+What the numbers do not say: the same as for the Go library, above. The two tables of this file are two
+languages on one machine and are not a comparison of the languages.

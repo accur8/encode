@@ -1,7 +1,7 @@
 package a8.encode
 
 import java.math.{BigDecimal, BigInteger}
-import java.time.{Duration, Instant, OffsetDateTime, ZoneOffset}
+import java.time.{Duration, Instant, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import java.nio.charset.StandardCharsets
 
@@ -177,27 +177,96 @@ object Prims {
 
   private val timestampFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
 
-  // A date, T, a time with seconds, an optional fraction, and Z or an offset: RFC 3339.
-  private val timestampShape = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})".r
+  private val MillisPerDay = 86400000L
 
   /** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */
-  def timestampText(t: Instant): String = timestampFormat.format(t)
+  def timestampText(t: Instant): String = { val b = new Buf(24); putTimestamp(b, t); b.toString }
 
-  /** A Timestamp written as text, with any offset. A part finer than the millisecond is dropped. */
-  def parseTimestamp(text: String): Option[Instant] = {
-    val trimmed = text.trim
-    if (!timestampShape.matches(trimmed)) return None
-    // java.time reads nine digits of a second's fraction: the digits past the ninth are dropped here.
-    val point = trimmed.indexOf('.')
-    val bounded =
-      if (point < 0) trimmed
-      else {
-        var end = point + 1
-        while (end < trimmed.length && Character.isDigit(trimmed.charAt(end))) end += 1
-        if (end - point - 1 > 9) trimmed.substring(0, point + 10) + trimmed.substring(end) else trimmed
+  /** Writes a Timestamp's text. */
+  def putTimestamp(b: Buf, t: Instant): Unit = {
+    val ms = t.toEpochMilli
+    val ofDay = Math.floorMod(ms, MillisPerDay).toInt
+    // The date of a count of days since 1970, in the calendar of today run back and forward without end.
+    val z = Math.floorDiv(ms, MillisPerDay) + 719468
+    val era = Math.floorDiv(z, 146097L)
+    val dayOfEra = (z - era * 146097).toInt
+    val yearOfEra = (dayOfEra - dayOfEra / 1460 + dayOfEra / 36524 - dayOfEra / 146096) / 365
+    val dayOfYear = dayOfEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100)
+    val mp = (5 * dayOfYear + 2) / 153
+    val month = if (mp < 10) mp + 3 else mp - 9
+    val year = yearOfEra + era * 400 + (if (month <= 2) 1 else 0)
+    if (year < 0 || year > 9999) { b.putAscii(timestampFormat.format(t)); return }
+    b.putDigits(year.toInt, 4); b.put('-'); b.putDigits(month, 2); b.put('-'); b.putDigits(dayOfYear - (153 * mp + 2) / 5 + 1, 2)
+    b.put('T'); b.putDigits(ofDay / 3600000, 2); b.put(':'); b.putDigits(ofDay / 60000 % 60, 2); b.put(':'); b.putDigits(ofDay / 1000 % 60, 2)
+    b.put('.'); b.putDigits(ofDay % 1000, 3); b.put('Z')
+  }
+
+  /** timestampMillis's answer for text that is not a Timestamp. */
+  inline val NotATimestamp = Long.MinValue
+
+  /** The milliseconds since 1970 of a Timestamp written in b from `from` up to `to`: a date, T, a time with
+    * seconds, an optional fraction of any length, and Z or an offset (RFC 3339, the year in four digits). A part
+    * finer than the millisecond is dropped. NotATimestamp when the bytes are not one.
+    */
+  def timestampMillis(b: Array[Byte], from: Int, to: Int): Long = {
+    if (to - from < 20) return NotATimestamp
+    // two digits at from + at, or -1
+    def two(at: Int): Int = {
+      val hi = b(from + at) - '0'
+      val lo = b(from + at + 1) - '0'
+      if (hi < 0 || hi > 9 || lo < 0 || lo > 9) -1 else hi * 10 + lo
+    }
+    val century = two(0)
+    val yearOfCentury = two(2)
+    val month = two(5)
+    val day = two(8)
+    val hour = two(11)
+    val minute = two(14)
+    val second = two(17)
+    if (century < 0 || yearOfCentury < 0 || b(from + 4) != '-' || b(from + 7) != '-' || b(from + 10) != 'T' || b(from + 13) != ':' || b(from + 16) != ':')
+      return NotATimestamp
+    val year = century * 100 + yearOfCentury
+    if (month < 1 || month > 12 || day < 1 || hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) return NotATimestamp
+    val leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+    val daysInMonth = if (month == 2) (if (leap) 29 else 28) else if (month == 4 || month == 6 || month == 9 || month == 11) 30 else 31
+    if (day > daysInMonth) return NotATimestamp
+    var i = from + 19
+    var millis = 0
+    if (b(i) == '.') {
+      i += 1
+      var digits = 0
+      while (i < to && b(i) >= '0' && b(i) <= '9') {
+        if (digits < 3) millis = millis * 10 + (b(i) - '0')
+        digits += 1
+        i += 1
       }
-    try Some(OffsetDateTime.parse(bounded).toInstant.truncatedTo(java.time.temporal.ChronoUnit.MILLIS))
-    catch { case _: java.time.DateTimeException => None }
+      if (digits == 0) return NotATimestamp
+      while (digits < 3) { millis *= 10; digits += 1 }
+    }
+    var offset = 0
+    if (i + 1 == to && b(i) == 'Z') {}
+    else if (i + 6 == to && (b(i) == '+' || b(i) == '-') && b(i + 3) == ':') {
+      val hours = two(i - from + 1)
+      val minutes = two(i - from + 4)
+      if (hours < 0 || hours > 23 || minutes < 0 || minutes > 59) return NotATimestamp
+      offset = (hours * 3600 + minutes * 60) * (if (b(i) == '-') -1 else 1)
+    } else return NotATimestamp
+    // The count of days since 1970 of a date.
+    val y = if (month <= 2) year - 1 else year
+    val era = Math.floorDiv(y, 400)
+    val yearOfEra = y - era * 400
+    val dayOfYear = (153 * (if (month > 2) month - 3 else month + 9) + 2) / 5 + day - 1
+    val days = era * 146097L + (yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear) - 719468
+    (days * 86400 + hour * 3600 + minute * 60 + second - offset) * 1000 + millis
+  }
+
+  /** A Timestamp written as text, with any offset, space around the text allowed. A part finer than the
+    * millisecond is dropped.
+    */
+  def parseTimestamp(text: String): Option[Instant] = {
+    val b = text.trim.getBytes(StandardCharsets.ISO_8859_1)
+    val millis = timestampMillis(b, 0, b.length)
+    if (millis == NotATimestamp) None else Some(Instant.ofEpochMilli(millis))
   }
 
   /** Where the JSON value that begins at b(from) ends, or -1 when the bytes from there are not one JSON value by

@@ -41,12 +41,17 @@ final class Writer(val buf: Buf = new Buf) {
     else { buf.put(0xd3); buf.putBigEndian(i, 8) }
 
   def str(s: String): Unit = {
-    val n = Buf.utf8Length(s)
-    if (n < 32) buf.put(0xa0 | n)
-    else if (n < (1 << 8)) buf.put(0xd9, n)
-    else if (n < (1 << 16)) { buf.put(0xda); buf.putBigEndian(n, 2) }
-    else { buf.put(0xdb); buf.putBigEndian(n, 4) }
-    buf.putUtf8(s)
+    // The opening holds the count of bytes, which is the count of chars unless a char is not ASCII: the opening
+    // is given the room the count of chars takes, and the text moves over when the bytes take a longer one.
+    val gap = Writer.strOpening(s.length)
+    val at = buf.reserve(gap)
+    val n = buf.putUtf8(s)
+    val opening = Writer.strOpening(n)
+    if (opening != gap) buf.shift(at + gap, opening - gap)
+    if (opening == 1) buf.set(at, 0xa0 | n)
+    else if (opening == 2) { buf.set(at, 0xd9); buf.set(at + 1, n) }
+    else if (opening == 3) { buf.set(at, 0xda); buf.setBigEndian(at + 1, n, 2) }
+    else { buf.set(at, 0xdb); buf.setBigEndian(at + 1, n, 4) }
   }
 
   def bytes(v: Array[Byte]): Unit = {
@@ -85,6 +90,12 @@ final class Writer(val buf: Buf = new Buf) {
 
   /** The JSON text. */
   def json(j: Json): Unit = str(if (j == null || j.text.isEmpty) "null" else j.text)
+}
+
+object Writer {
+
+  /** How many bytes open a str of n bytes. */
+  private def strOpening(n: Int): Int = if (n < 32) 1 else if (n < (1 << 8)) 2 else if (n < (1 << 16)) 3 else 5
 }
 
 /** Reader reads the values of one message in the order the message's schema has them. */

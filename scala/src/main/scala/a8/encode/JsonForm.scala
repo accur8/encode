@@ -31,18 +31,19 @@ final class JsonWriter(val buf: Buf = new Buf) {
 
   def bool(v: Boolean): Unit = buf.putAscii(if (v) "true" else "false")
 
-  def int(i: Long): Unit = buf.putAscii(java.lang.Long.toString(i))
+  def int(i: Long): Unit = buf.putDecimal(i)
 
   /** s as a JSON string. */
   def str(s: String): Unit = {
     buf.put('"')
     val n = s.length
+    val cs = buf.chars(s)
     var start = 0
     var i = 0
     while (i < n) {
-      val c = s.charAt(i)
+      val c = cs(i)
       if (c < 0x20 || c == '"' || c == '\\') {
-        buf.putUtf8(s, start, i)
+        buf.putUtf8(cs, start, i)
         c match {
           case '"' | '\\' => buf.put('\\', c)
           case '\n' => buf.put('\\', 'n')
@@ -56,7 +57,7 @@ final class JsonWriter(val buf: Buf = new Buf) {
       }
       i += 1
     }
-    buf.putUtf8(s, start, n)
+    buf.putUtf8(cs, start, n)
     buf.put('"')
   }
 
@@ -68,12 +69,12 @@ final class JsonWriter(val buf: Buf = new Buf) {
 
   def num(n: BigDecimal): Unit = buf.putAscii(Prims.numText(n))
 
-  def timestamp(t: Instant): Unit = { buf.put('"'); buf.putAscii(Prims.timestampText(t)); buf.put('"') }
+  def timestamp(t: Instant): Unit = { buf.put('"'); Prims.putTimestamp(buf, t); buf.put('"') }
 
   def duration(d: Duration): Unit = str(Prims.durationText(d))
 
   /** The value in place. */
-  def json(j: Json): Unit = if (j == null || j.text.isEmpty) nul() else buf.putUtf8(j.text)
+  def json(j: Json): Unit = if (j == null || j.text.isEmpty) nul() else { buf.putUtf8(j.text); () }
 
   /** A record's next field: a comma when the field is not the first, then the field's name as JSON and the
     * colon, which `member` holds already written.
@@ -118,8 +119,10 @@ object JsonWriter {
   */
 final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   private var i = 0
-  // the last name key answered, as the text has the name
-  private var written = ""
+  // the last name nextKey read: the bytes between the name's quotes, and whether a backslash is among them
+  private var keyFrom = 0
+  private var keyTo = 0
+  private var keyEscaped = false
 
   /** Where the reader is. */
   def position: Int = i
@@ -177,6 +180,19 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
 
   /** An Int: a number with no fraction that an Int holds, from the number's digits. */
   def int(): Long = {
+    space()
+    // Up to eighteen digits, which 64 bits hold whatever the digits are, are read in place.
+    var k = i
+    val negative = k < b.length && b(k) == '-'
+    if (negative) k += 1
+    val first = k
+    var v = 0L
+    while (k < b.length && k - first < 19 && b(k) >= '0' && b(k) <= '9') { v = v * 10 + (b(k) - '0'); k += 1 }
+    val digits = k - first
+    if (digits >= 1 && digits <= 18 && !(digits > 1 && b(first) == '0') && !(k < b.length && { val c = b(k); c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' })) {
+      i = k
+      return if (negative) -v else v
+    }
     val text = number()
     try java.lang.Long.parseLong(text)
     catch { case _: NumberFormatException => throw new EncodeException(s"the number $text at byte ${i - text.length} is not an Int") }
@@ -225,6 +241,15 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   def timestamp(): Instant = {
     space()
     val at = i
+    // Text with no backslash is read in place.
+    if (i < b.length && b(i) == '"') {
+      var k = i + 1
+      while (k < b.length && b(k) != '"' && b(k) != '\\') k += 1
+      if (k < b.length && b(k) == '"') {
+        val millis = Prims.timestampMillis(b, i + 1, k)
+        if (millis != Prims.NotATimestamp) { i = k + 1; return Instant.ofEpochMilli(millis) }
+      }
+    }
     val written = text("a Timestamp, as text")
     Prims.parseTimestamp(written).getOrElse(throw new EncodeException("a Timestamp is written 2026-10-26T14:30:00Z, not \"" + written + "\" at byte " + at))
   }
@@ -306,15 +331,54 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
     out
   }
 
+  /** Reads the name of a record's next field, and says whether there is one: false at the object's close. keyIs
+    * says which field the name is. first: as arrayMore's.
+    */
+  def nextKey(first: Boolean): Boolean = {
+    if (!more(first, '}', "a name or the end of the object")) return false
+    space()
+    if (i >= b.length || b(i) != '"') throw not("a name")
+    val at = i
+    var k = i + 1
+    var escaped = false
+    while (k < b.length && b(k) != '"') {
+      val c = b(k) & 0xff
+      if (c == '\\') { escaped = true; k += 1 }
+      else if (c < 0x20) throw new EncodeException(s"a control character inside the string at byte $at")
+      k += 1
+    }
+    if (k >= b.length) throw new EncodeException(s"the text ends inside the string at byte $at")
+    keyFrom = at + 1
+    keyTo = k
+    keyEscaped = escaped
+    i = k + 1
+    punct(':', "a colon")
+    true
+  }
+
+  /** Whether the name nextKey read is the field `name`, without regard to case. name: the field's name in lower
+    * case, as JsonReader.name makes one.
+    */
+  def keyIs(name: Array[Byte]): Boolean = {
+    if (keyEscaped) return java.util.Arrays.equals(JsonReader.name(keyText), name)
+    if (keyTo - keyFrom != name.length) return false
+    var k = 0
+    while (k < name.length) {
+      val c = b(keyFrom + k)
+      if ((if (c >= 'A' && c <= 'Z') c + 32 else c.toInt) != name(k)) return false
+      k += 1
+    }
+    true
+  }
+
+  /** The name nextKey read, as the text has the name. */
+  def keyText: String =
+    if (keyEscaped) JsonReader.unescape(b, keyFrom, keyTo, keyFrom - 1) else new String(b, keyFrom, keyTo - keyFrom, StandardCharsets.UTF_8)
+
   /** The name of a record's next field, in lower case: a field's name is matched without regard to case. The
     * answer is null at the object's close. first: as arrayMore's.
     */
-  def key(first: Boolean): String = {
-    val out = name(first)
-    if (out == null) return null
-    written = out
-    JsonReader.lower(out)
-  }
+  def key(first: Boolean): String = if (nextKey(first)) JsonReader.lower(keyText) else null
 
   /** An error when anything but space follows the message. */
   def done(): Unit = {
@@ -336,7 +400,7 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
     */
   def unknown(record: String, fields: String): Unit =
     if (passUnknown) { try skip() catch { case e: EncodeException => throw e.at(record) } }
-    else throw new EncodeException(record + ": the text has the member \"" + written + "\", and " + record + " has no field of that name: the fields of " + record + " are " + fields)
+    else throw new EncodeException(record + ": the text has the member \"" + keyText + "\", and " + record + " has no field of that name: the fields of " + record + " are " + fields)
 
   /** The case of the enum `name`, whose cases have no fields: the case's name without regard to case. names: the
     * cases in the order of their indexes.
@@ -390,6 +454,9 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
 }
 
 object JsonReader {
+
+  /** A field's name as keyIs takes one: in lower case, in UTF-8. */
+  def name(field: String): Array[Byte] = lower(field).getBytes(StandardCharsets.UTF_8)
 
   /** s with A to Z in lower case. */
   def lower(s: String): String = {
