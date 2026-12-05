@@ -113,6 +113,62 @@ class PrimsTest extends munit.FunSuite {
     assertEquals(hex(unpaired.toByteArray), "a3efbfbd")
   }
 
+  test("a Str whose bytes take a longer opening than its chars would") {
+    for ((chars, opening) <- Seq(20 -> "d928", 31 -> "d93e", 200 -> "da0190", 40000 -> "db00013880")) {
+      val text = "é" * chars
+      val w = new Writer
+      w.int(7)
+      w.str(text)
+      w.int(8)
+      val bytes = w.toByteArray
+      assert(hex(bytes).startsWith("07" + opening + "c3a9"), s"$chars chars")
+      val r = new Reader(bytes)
+      assertEquals(r.int(), 7L)
+      assertEquals(r.str(), text)
+      assertEquals(r.int(), 8L)
+      r.done()
+    }
+  }
+
+  test("a field's name is matched without regard to case, an escape in the name read") {
+    val r = json("{\"OrderId\": 1, \"not\\u0065\": 2, \"other\": 3}")
+    r.objectOpen()
+    assert(r.nextKey(true))
+    assert(r.keyIs(JsonReader.name("orderId")) && !r.keyIs(JsonReader.name("order")) && !r.keyIs(JsonReader.name("orderIdx")))
+    assertEquals(r.keyText, "OrderId")
+    assertEquals(r.int(), 1L)
+    assert(r.nextKey(false))
+    assert(r.keyIs(JsonReader.name("Note")))
+    assertEquals(r.int(), 2L)
+    assertEquals(r.key(false), "other")
+    assertEquals(r.int(), 3L)
+    assert(!r.nextKey(false))
+    r.done()
+  }
+
+  test("a Timestamp's date and time are held to the calendar") {
+    for ((text, want) <- Seq(
+        "2024-02-29T00:00:00Z" -> "2024-02-29T00:00:00.000Z", "2000-02-29T23:59:59.5-23:59" -> "2000-03-01T23:58:59.500Z",
+        "0001-01-01T00:00:00Z" -> "0001-01-01T00:00:00.000Z", "9999-12-31T23:59:59.999Z" -> "9999-12-31T23:59:59.999Z",
+        "1970-01-01T00:00:00+00:00" -> "1970-01-01T00:00:00.000Z", " 2026-10-26T14:30:00Z " -> "2026-10-26T14:30:00.000Z")) {
+      val t = Prims.parseTimestamp(text).getOrElse(fail(s"$text is not read"))
+      assertEquals(Prims.timestampText(t), want, text)
+      assertEquals(t, java.time.OffsetDateTime.parse(want).toInstant, s"$text against java.time")
+    }
+    for (text <- Seq("2023-02-29T00:00:00Z", "1900-02-29T00:00:00Z", "2026-04-31T00:00:00Z", "2026-00-10T00:00:00Z", "2026-10-26T24:00:00Z",
+        "2026-10-26T14:60:00Z", "2026-10-26T14:30:60Z", "2026-10-26T14:30:00", "2026-10-26T14:30:00.Z", "2026-10-26T14:30:00+0200",
+        "2026-10-26T14:30:00+24:00", "2026-10-26t14:30:00z", "26-10-26T14:30:00Z", "2026-10-26T14:30:00Zx"))
+      assertEquals(Prims.parseTimestamp(text), None, text)
+    // every day of four hundred years is written and read back
+    var day = -200L * 366
+    while (day < 200L * 366) {
+      val t = java.time.Instant.ofEpochMilli(day * 86400000L + 43200123L)
+      assertEquals(Prims.timestampText(t), java.time.format.DateTimeFormatter.ISO_INSTANT.format(t))
+      assertEquals(Prims.parseTimestamp(Prims.timestampText(t)), Some(t))
+      day += 1
+    }
+  }
+
   test("an Int in every msgpack width, and what is not an Int") {
     for ((i, want) <- Seq(0L -> "00", 127L -> "7f", -32L -> "e0", 128L -> "cc80", 255L -> "ccff", 256L -> "cd0100", 65536L -> "ce00010000",
         4294967296L -> "d30000000100000000", -33L -> "d0df", -129L -> "d1ff7f", -32769L -> "d2ffff7fff", Long.MinValue -> "d38000000000000000", Long.MaxValue -> "d37fffffffffffffff")) {
@@ -123,6 +179,11 @@ class PrimsTest extends munit.FunSuite {
     }
     assertEquals(new Reader(unhex("cf7fffffffffffffff")).int(), Long.MaxValue)
     refused("cf8000000000000000", "is past the largest Int")(new Reader(unhex("cf8000000000000000")).int())
+    for ((text, want) <- Seq("0" -> 0L, "-0" -> 0L, "-17" -> -17L, "999999999999999999" -> 999999999999999999L, "1000000000000000000" -> 1000000000000000000L,
+        "9223372036854775807" -> Long.MaxValue, "-9223372036854775808" -> Long.MinValue))
+      assertEquals(json(text).int(), want, text)
+    refused("1e3", "is not an Int")(json("1e3").int())
+    refused("-", "is not an Int")(json("-").int())
     refused("1.5", "is not an Int")(json("1.5").int())
     refused("9223372036854775808", "is not an Int")(json("9223372036854775808").int())
   }
