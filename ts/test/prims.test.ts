@@ -230,7 +230,7 @@ test("an Int in every msgpack width, as a number and as a bigint", () => {
 test("Bytes as base64", () => {
   for (const bytes of [[], [1], [1, 2], [1, 2, 3], [255, 254, 253, 252], Array.from({ length: 256 }, (_, i) => i)]) {
     const v = Uint8Array.from(bytes);
-    assert.equal(base64(v), Buffer.from(v).toString("base64"));
+    assert.equal(base64(v), btoa(String.fromCharCode(...v)));
     assert.deepEqual(unbase64(base64(v)), v);
   }
   for (const text of ["A", "AQ", "AQI", "AQID=", "AQ=D", "A*==", "é==="]) assert.equal(unbase64(text), undefined, text);

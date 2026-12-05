@@ -2,9 +2,12 @@
 //
 //   npm run bench
 
+import { fromBinary, toBinary } from "@bufbuild/protobuf";
 import { decode, encode } from "@msgpack/msgpack";
 import { JsonReader, JsonWriter, Reader, Writer, compile } from "../src/index.js";
 import { orderDescriptor, read, readJson, sample, write, writeJson } from "./order.js";
+import { OrderSchema } from "./orderpb/order_pb.js";
+import { protoOrder } from "./protobuf.js";
 
 const order = sample();
 const schema = compile(orderDescriptor);
@@ -21,6 +24,8 @@ const value = schema.decode(packed);
 const plain = { ...order, tags: Object.fromEntries(order.tags) };
 const plainText = JSON.stringify(plain);
 const plainPacked = encode(plain);
+const proto = protoOrder(order);
+const protoBytes = toBinary(OrderSchema, proto);
 
 let sink = 0;
 
@@ -29,12 +34,14 @@ const cases: [string, () => void][] = [
   ["write encode-json", () => { jsonWriter.reset(); writeJson(jsonWriter, order); sink += jsonWriter.toString().length; }],
   ["write schema-msgpack", () => { sink += schema.encode(value).length; }],
   ["write schema-json", () => { sink += schema.encodeJson(value).length; }],
+  ["write protobuf-es", () => { sink += toBinary(OrderSchema, proto).length; }],
   ["write msgpack-library", () => { sink += encode(plain).length; }],
   ["write JSON.stringify", () => { sink += JSON.stringify(plain).length; }],
   ["read encode-msgpack", () => { sink += read(new Reader(packed)).lines.length; }],
   ["read encode-json", () => { sink += readJson(new JsonReader(text)).lines.length; }],
   ["read schema-msgpack", () => { sink += schema.decode(packed) === null ? 0 : 1; }],
   ["read schema-json", () => { sink += schema.decodeJson(text) === null ? 0 : 1; }],
+  ["read protobuf-es", () => { sink += fromBinary(OrderSchema, protoBytes).lines.length; }],
   ["read msgpack-library", () => { sink += (decode(plainPacked) as typeof plain).lines.length; }],
   ["read JSON.parse", () => { sink += (JSON.parse(plainText) as typeof plain).lines.length; }],
 ];
@@ -57,6 +64,6 @@ function measure(f: () => void): number {
   return best;
 }
 
-console.log(`msgpack ${packed.length} bytes, JSON ${text.length} chars; node ${process.version}`);
+console.log(`msgpack ${packed.length} bytes, JSON ${text.length} chars, protobuf ${protoBytes.length} bytes; node ${process.version}`);
 for (const [name, f] of cases) console.log(`${name.padEnd(24)} ${measure(f).toFixed(0).padStart(6)} ns`);
 if (sink === 0) throw new Error("nothing ran");

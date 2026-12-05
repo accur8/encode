@@ -87,6 +87,7 @@ The same message, in `ts/bench`, each codec called for a second five times after
 
     encode-msgpack, encode-json         a codec as a generator writes one (order.ts, written by hand)
     schema-msgpack, schema-json         the library's Schema, from the message's descriptor, no generated code
+    protobuf-es                         @bufbuild/protobuf, the same message as orderpb/order.proto (ts/bench/protobuf.ts)
     msgpack-library                     @msgpack/msgpack, on the message as a plain object
     JSON.stringify, JSON.parse          the engine's own, on the message as a plain object
 
@@ -94,23 +95,27 @@ The same message, in `ts/bench`, each codec called for a second five times after
 
 ### 2026-12-05, Apple M1 Max, Node 24.22.3
 
+The message is 253 bytes in protobuf.
+
 | Write | ns |
 |---|---|
-| encode-msgpack | 435 |
-| encode-json | 1581 |
-| schema-msgpack | 1845 |
-| schema-json | 2323 |
-| msgpack-library | 2411 |
-| JSON.stringify | 1842 |
+| encode-msgpack | 457 |
+| encode-json | 1678 |
+| schema-msgpack | 1961 |
+| schema-json | 2470 |
+| protobuf-es | 2085 |
+| msgpack-library | 2542 |
+| JSON.stringify | 1935 |
 
 | Read | ns |
 |---|---|
-| encode-msgpack | 787 |
-| encode-json | 2794 |
-| schema-msgpack | 2131 |
-| schema-json | 6524 |
-| msgpack-library | 2362 |
-| JSON.parse | 1471 |
+| encode-msgpack | 832 |
+| encode-json | 2859 |
+| schema-msgpack | 2272 |
+| schema-json | 6899 |
+| protobuf-es | 2998 |
+| msgpack-library | 2500 |
+| JSON.parse | 1560 |
 
 Reading JSON is the one place a baseline is faster: `JSON.parse` is the engine's own code, and reads the
 message in about half the time of the codec. The two do not do the same work: the codec answers a message with
@@ -121,4 +126,9 @@ The first measurement had encode-json writing in 2014 ns and encode-msgpack read
 a Timestamp is written by arithmetic, where `Date.toISOString` took 458 ns; and a short string is made from
 its bytes in one call, where each char was added to the string in turn.
 
-There is no protobuf baseline here, as there is for Go and for Scala.
+protobuf-es holds an int64 as a bigint, as the proto is written for the Go and the Scala benchmarks; the codec
+holds an Int as a number. The proto's option `jstype = JS_NUMBER` would have protobuf-es hold a number too, and
+is not used, so the three benchmarks measure one proto.
+
+The table before protobuf-es was added (the same day, the same machine) had each codec 2 to 7% faster than
+this one: the difference between two runs, not a change in the codecs.

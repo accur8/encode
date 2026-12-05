@@ -1,4 +1,5 @@
-# Every library runs its tests, the test vectors among them, in the repo's own dev shell (flake.nix).
+# Every library runs its tests, the test vectors among them, in the repo's own dev shell (flake.nix); the
+# TypeScript library's tests run in Node and, in the dev shell .#browser, in Chromium, Firefox and WebKit.
 name: test
 
 on:
@@ -11,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [go, scala, ts]
+        library: [go, scala, ts, ts-browser]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -22,4 +23,5 @@ jobs:
             go)    nix develop --command bash -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && cd bench && go test ./...' ;;
             scala) nix develop --command bash -c 'cd scala && sbt -batch test bench/test' ;;
             ts)    nix develop --command bash -c 'cd ts && npm ci && npm test' ;;
+            ts-browser) nix develop .#browser --command bash -c 'cd ts && npm ci && npm run test:browser' ;;
           esac

@@ -31,3 +31,4 @@ GitHub runs every library's tests on each push to main (.github/workflows/test.y
     nix develop --command go test ./...
     nix develop --command bash -c 'cd scala && sbt test'
     nix develop --command bash -c 'cd ts && npm ci && npm test'
+    nix develop .#browser --command bash -c 'cd ts && npm ci && npm run test:browser'   # Chromium, Firefox, WebKit
