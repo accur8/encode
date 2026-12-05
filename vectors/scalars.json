@@ -39,7 +39,9 @@
       {"json": {"text": "x", "count": 1, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null, "extra": 1}, "at": "Scalars"},
       {"json": {"text": "x", "TEXT": "y", "count": 1, "amount": 1, "on": true, "raw": "", "at": "2026-10-26T14:30:00.000Z", "took": "0 s", "any": null}, "at": "Scalars.text"},
       {"msgpack": "97", "at": "Scalars"},
-      {"msgpack": "98c0920100c20000a0c400a130", "at": "Scalars.amount"}
+      {"msgpack": "98c0920100c20000a0c400a130", "at": "Scalars.amount"},
+      {"msgpack": "9892ff03a46e756c6cffd38000000000000000c2c400a0d37fffffffffffffff", "at": "Scalars.took"},
+      {"msgpack": "9892ff03a46e756c6cffd38000000000000000c2c400a0cf000008637bd05af7", "at": "Scalars.took"}
     ]
   },
   {

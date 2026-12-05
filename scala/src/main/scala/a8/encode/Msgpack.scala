@@ -276,7 +276,16 @@ final class Reader(b: Array[Byte]) {
 
   def timestamp(): Instant = Instant.ofEpochMilli(int())
 
-  def duration(): Duration = Duration.ofMillis(int())
+  /** A count of milliseconds. A count longer than a Duration holds in every library, about 292 years, is
+    * refused.
+    */
+  def duration(): Duration = {
+    val at = i
+    val millis = int()
+    if (millis > Prims.MaxDurationMillis || millis < -Prims.MaxDurationMillis)
+      throw new EncodeException(s"the Duration of $millis ms at byte $at is longer than a Duration holds")
+    Duration.ofMillis(millis)
+  }
 
   def json(): Json = {
     val at = i

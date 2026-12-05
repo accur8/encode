@@ -188,13 +188,16 @@ func ParseDuration(text string) (Duration, error) {
 		return 0, fmt.Errorf("the Duration %q: the amount %q is not a number", text, parts[0])
 	}
 	millis, ok := millisOf(parts[0], unit)
-	if !ok || millis > int64(maxDuration/time.Millisecond) || millis < -int64(maxDuration/time.Millisecond) {
+	if !ok || millis > maxMillis || millis < -maxMillis {
 		return 0, fmt.Errorf("the Duration %q is longer than a Duration holds", text)
 	}
 	return time.Duration(millis) * time.Millisecond, nil
 }
 
 const maxDuration = time.Duration(1<<63 - 1)
+
+// maxMillis is the longest Duration in milliseconds, in every library.
+const maxMillis = int64(maxDuration / time.Millisecond)
 
 const timestampText = "2006-01-02T15:04:05.000Z"
 
@@ -282,9 +285,17 @@ func (r *Reader) Timestamp() (Timestamp, error) {
 
 func AppendDuration(b []byte, d Duration) []byte { return AppendInt(b, d.Milliseconds()) }
 
+// Duration reads a count of milliseconds. A count longer than a Duration holds, about 292 years, is refused.
 func (r *Reader) Duration() (Duration, error) {
+	at := r.i
 	millis, err := r.Int()
-	return time.Duration(millis) * time.Millisecond, err
+	if err != nil {
+		return 0, err
+	}
+	if millis > maxMillis || millis < -maxMillis {
+		return 0, fmt.Errorf("the Duration of %d ms at byte %d is longer than a Duration holds", millis, at)
+	}
+	return time.Duration(millis) * time.Millisecond, nil
 }
 
 // AppendJson writes the JSON text. A Json that holds nothing is null.
@@ -399,7 +410,7 @@ func (r *JSONReader) Duration() (Duration, error) {
 	if ok {
 		millis, ok = millisOf(string(text), 1)
 	}
-	if !ok || millis > int64(maxDuration/time.Millisecond) || millis < -int64(maxDuration/time.Millisecond) {
+	if !ok || millis > maxMillis || millis < -maxMillis {
 		return 0, fmt.Errorf("the number %s at byte %d is not a number of milliseconds a Duration holds", text, at)
 	}
 	return time.Duration(millis) * time.Millisecond, nil

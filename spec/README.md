@@ -222,12 +222,11 @@ Each of these is something the Go library does one way today with no decision be
     place.
 11. The text of a `Duration`: the units and the rounding, which are checkpoint's today.
 12. Reading under one schema a message written under another.
-13. The range of a `Duration` and of a `Timestamp`. The Go library holds a `Duration` in nanoseconds in 64
-    bits, about 292 years; the Scala library holds any count of milliseconds 64 bits hold; the TypeScript
-    library holds a `Duration` as a number of milliseconds and a `Timestamp` as a `Date`, which holds 8.64e15
-    milliseconds either side of 1970. All three refuse a `Duration` longer than the Go library's in the JSON
-    form. In the msgpack form the TypeScript library refuses one too and refuses a `Timestamp` past a `Date`;
-    the Scala library reads both; the Go library reads a longer `Duration` as a wrong value.
+13. The range of a `Timestamp`. The TypeScript library holds a `Timestamp` as a `Date`, which holds 8.64e15
+    milliseconds either side of 1970 (about 275,000 years), and refuses one past that; the Go and the Scala
+    libraries read any count of milliseconds 64 bits hold. (A `Duration` has one range in every library, in
+    both forms: at most 9223372036854 milliseconds either side of zero, about 292 years, which is what the Go
+    library holds in nanoseconds. A vector holds the libraries to the refusal of a longer one in msgpack.)
 
 ## 8. The descriptor
 
