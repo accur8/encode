@@ -1,0 +1,25 @@
+# Every library runs its tests, the test vectors among them, in the repo's own dev shell (flake.nix).
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [go, scala, ts]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: test
+        run: |
+          case "${{ matrix.library }}" in
+            go)    nix develop --command bash -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && cd bench && go test ./...' ;;
+            scala) nix develop --command bash -c 'cd scala && sbt -batch test bench/test' ;;
+            ts)    nix develop --command bash -c 'cd ts && npm ci && npm test' ;;
+          esac
