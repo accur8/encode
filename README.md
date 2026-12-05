@@ -21,9 +21,10 @@ message straight from the bytes into the message's type.
     num/        the Go library's decimal, the type of a Num
     *.go        the Go library: the readers and writers generated code calls, and Schema, which reads and
                 writes a type from the type's descriptor with no generated code, the module github.com/accur8/encode (milestone 1)
-    scala/      the Scala library (milestone 2)
+    scala/      the Scala library, the package a8.encode: the same readers and writers, and Schema; sbt, Scala 3
     ts/         the TypeScript library (milestone 2)
 
 ## Working here
 
     nix develop --command go test ./...
+    nix develop --command bash -c 'cd scala && sbt test'

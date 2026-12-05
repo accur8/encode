@@ -6,3 +6,5 @@
 .vscode/
 .metals/
 node_modules/
+target/
+.bsp/

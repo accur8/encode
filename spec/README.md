@@ -219,6 +219,9 @@ Each of these is something the Go library does one way today with no decision be
     place.
 11. The text of a `Duration`: the units and the rounding, which are checkpoint's today.
 12. Reading under one schema a message written under another.
+13. The range of a `Duration`. The Go library holds a `Duration` in nanoseconds in 64 bits, about 292 years;
+    the Scala library holds any count of milliseconds 64 bits hold. Both refuse a longer `Duration` in the JSON
+    form. In the msgpack form neither checks: the Go library reads a longer one as a wrong value.
 
 ## 8. The descriptor
 

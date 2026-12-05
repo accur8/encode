@@ -1,0 +1,375 @@
+package a8.encode
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import scala.collection.mutable
+
+/** A Descriptor says all of a type (spec/README.md, section 8): what the canonical text says, and the three
+  * things the JSON form needs that the canonical text does not hold: a field's name as the model writes the
+  * name, the name of each member of a union, and the value of each default.
+  *
+  * A Descriptor is data. Schema.compile makes the Schema that reads and writes values of the type.
+  *
+  * types: the records, the enums and the types over a carrier, each declared once. root: the type the Descriptor
+  * describes.
+  */
+final case class Descriptor(types: Vector[Declared], root: Type)
+
+/** One type of a Descriptor's types, named where the type is used. */
+final case class Declared(name: String, is: Shape)
+
+/** What a Declared is. Over: a type of the model's own over a carrier, as an opaque type or a named union is. */
+enum Shape {
+  case Record(fields: Vector[Field])
+  case Enum(cases: Vector[Case])
+  case Over(carrier: Type)
+}
+
+/** A type where a type is used. */
+enum Type {
+  case Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Null
+  case List(of: Type)
+  case Map(key: Type, value: Type)
+  case Union(members: Vector[Type])
+  case Named(name: String)
+}
+
+object Type {
+
+  /** A type's name in a descriptor, in the order of Type's cases. The first eight in lower case are the type's
+    * canonical text.
+    */
+  val words: Vector[String] = Vector("Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Null", "List", "Map", "Union", "Named")
+
+  def word(t: Type): String = words(t.ordinal)
+}
+
+/** A field of a record or of an enum's case. default: the default's value in the JSON form of the field's type;
+  * None for a field that has none.
+  */
+final case class Field(name: String, tpe: Type, default: Option[Json] = None)
+
+/** A case of an enum. fields: None for a case that has no fields. */
+final case class Case(name: String, fields: Option[Vector[Field]] = None)
+
+/** One type of a compiled Schema. */
+private[encode] final class Node(val kind: Int, var name: String) {
+  var prim: Type = null // Prim
+  var elem: Node = null // List: the element. Map: the value. Nullable: the type.
+  var key: Node = null // Map
+
+  // Record. fields are in the order the model declares them, which is the order a JSON writer writes; wire
+  // holds the fields' indexes in the order of the msgpack form.
+  var fields: Array[NodeField] = Array.empty
+  var wire: Array[Int] = Array.empty
+  var byLower: Map[String, Int] = Map.empty
+  var fieldList: String = ""
+
+  // Enum. cases are in the order of the msgpack form's indexes; a case's record is null for a case with no
+  // fields.
+  var caseNames: Vector[String] = Vector.empty
+  var caseRecords: Vector[Node] = Vector.empty
+  var anyFields: Boolean = false
+
+  // Union. members are the members that are not null, in the order of the msgpack form's indexes.
+  var members: Vector[Node] = Vector.empty
+  var memberNames: Vector[String] = Vector.empty
+  var nullable: Boolean = false
+
+  def copyNamed(newName: String): Node = {
+    val n = new Node(kind, newName)
+    n.prim = prim; n.elem = elem; n.key = key
+    n.members = members; n.memberNames = memberNames; n.nullable = nullable
+    n
+  }
+}
+
+private[encode] object Node {
+  inline val Prim = 0
+  inline val List = 1
+  inline val Map = 2
+  inline val Record = 3
+  inline val Enum = 4
+  inline val Union = 5
+  inline val Nullable = 6 // T?: one type, or null
+}
+
+private[encode] final class NodeField(val name: String, val lower: String, val tpe: Node) {
+  val member: Array[Byte] = JsonWriter.member(name)
+  var hasDefault: Boolean = false
+  var default: Any = null
+}
+
+/** Schema reads and writes the values of one type with no generated code: the type's Descriptor, compiled.
+  *
+  * canonicalText: the type's canonical text (spec/README.md, section 2). hash: the type's schema hash, the
+  * SHA-256 of the canonical text.
+  */
+final class Schema private[encode] (private[encode] val root: Node, val canonicalText: String) {
+
+  val hash: Array[Byte] = MessageDigest.getInstance("SHA-256").digest(canonicalText.getBytes(StandardCharsets.UTF_8))
+
+  /** The schema hash as 64 hex digits. */
+  val hashHex: String = hash.map(b => f"${b & 0xff}%02x").mkString
+
+  /** One value from JSON text. passUnknown: a name a record does not have is read past, where otherwise the
+    * name is refused.
+    */
+  def decodeJson(text: Array[Byte], passUnknown: Boolean = false): Any = {
+    val r = new JsonReader(text, passUnknown)
+    val v = Values.readJson(root, r)
+    r.done()
+    v
+  }
+
+  /** The value in the JSON form. */
+  def encodeJson(v: Any): Array[Byte] = {
+    val w = new JsonWriter
+    Values.writeJson(root, w, v)
+    w.toByteArray
+  }
+
+  /** One value from the msgpack form. */
+  def decode(b: Array[Byte]): Any = {
+    val r = new Reader(b)
+    val v = Values.read(root, r)
+    r.done()
+    v
+  }
+
+  /** The value in the msgpack form. */
+  def encode(v: Any): Array[Byte] = {
+    val w = new Writer
+    Values.write(root, w, v)
+    w.toByteArray
+  }
+}
+
+object Schema {
+
+  /** Checks a Descriptor and makes the Schema of the Descriptor's root. */
+  def compile(d: Descriptor): Schema = new Compiler(d).schema()
+
+  private final class Compiler(d: Descriptor) {
+    private val declared = mutable.Map.empty[String, Declared]
+    private val nodes = mutable.Map.empty[String, Node]
+    // the types over a carrier being resolved, to refuse one that is over itself
+    private val resolving = mutable.Set.empty[String]
+    private val defaults = mutable.ArrayBuffer.empty[(NodeField, Json, String)]
+
+    def schema(): Schema = {
+      for (t <- d.types) {
+        if (t.name.isEmpty) throw new EncodeException("the descriptor declares a type with no name")
+        val lower = t.name.toLowerCase(java.util.Locale.ROOT)
+        declared.get(lower).foreach(other => throw new EncodeException(s"the descriptor declares ${other.name} and ${t.name}, which are one name"))
+        if (Type.words.exists(_.equalsIgnoreCase(t.name))) throw new EncodeException(s"the descriptor declares ${t.name}, which is a type's own word")
+        declared(lower) = t
+      }
+      val root = compile(d.root)
+      // A default is read by the field's own type, which is whole only now.
+      for ((field, text, path) <- defaults) {
+        try {
+          val r = new JsonReader(text.text.getBytes(StandardCharsets.UTF_8))
+          field.default = Values.readJson(field.tpe, r)
+          r.done()
+        } catch { case e: EncodeException => throw e.at(s"$path: the default ${text.text}") }
+      }
+      val text = new java.lang.StringBuilder
+      writeText(text, root, Nil)
+      new Schema(root, text.toString)
+    }
+
+    private def prim(t: Type): Node = { val n = new Node(Node.Prim, Type.word(t)); n.prim = t; n }
+
+    private def compile(t: Type): Node = t match {
+      case Type.Null => throw new EncodeException("Null is a type only as a member of a union")
+      case Type.List(of) =>
+        if (of == null) throw new EncodeException("a List with no type of element")
+        val elem = compile(of)
+        val n = new Node(Node.List, "[" + elem.name + "]")
+        n.elem = elem
+        n
+      case Type.Map(k, v) =>
+        if (k == null || v == null) throw new EncodeException("a Map with no type of key or of value")
+        val key = compile(k)
+        if (key.kind != Node.Prim || (key.prim != Type.Str && key.prim != Type.Int)) throw new EncodeException(s"a Map's key is Str or Int, not ${key.name}")
+        val value = compile(v)
+        val n = new Node(Node.Map, "Map[" + key.name + ", " + value.name + "]")
+        n.key = key
+        n.elem = value
+        n
+      case Type.Union(members) => compileUnion(members)
+      case Type.Named(name) => named(name)
+      case null => throw new EncodeException("a type is missing")
+      case scalar => prim(scalar)
+    }
+
+    private def compileUnion(declaredMembers: Vector[Type]): Node = {
+      val members = mutable.ArrayBuffer.empty[(String, Node)]
+      var nullable = false
+      var unnamed = ""
+      val seen = mutable.Map.empty[String, String]
+      for (m <- declaredMembers) {
+        if (m == Type.Null) {
+          if (nullable) throw new EncodeException("a union with Null twice")
+          nullable = true
+        } else {
+          val name = m match {
+            case Type.Union(_) => throw new EncodeException("a union is a member of a union only through a declared type")
+            // No name: good as the one type of T?, and refused below among other members.
+            case Type.List(_) | Type.Map(_, _) => ""
+            case Type.Named(n) => declared.get(n.toLowerCase(java.util.Locale.ROOT)).map(_.name).getOrElse(n)
+            case null => throw new EncodeException("a type is missing")
+            case scalar => Type.word(scalar)
+          }
+          val n = compile(m)
+          if (n.kind == Node.Union || n.kind == Node.Nullable) throw new EncodeException(s"the member $name of a union is itself a union")
+          if (name.isEmpty) unnamed = n.name
+          val lower = name.toLowerCase(java.util.Locale.ROOT)
+          seen.get(lower).foreach(other => throw new EncodeException(s"a union with the members $other and $name, which are one name"))
+          seen(lower) = name
+          members += ((name, n))
+        }
+      }
+      if (members.isEmpty) throw new EncodeException("a union with no member that is not Null")
+      if (members.length == 1 && !nullable) throw new EncodeException(s"a union of the one member ${members(0)._1}")
+      if (members.length == 1) {
+        val n = new Node(Node.Nullable, members(0)._2.name + "?")
+        n.elem = members(0)._2
+        return n
+      }
+      if (unnamed.nonEmpty) throw new EncodeException(s"$unnamed is a member of a union only through a declared type, which gives the member a name")
+      val sorted = members.toVector.sortBy(_._1.toLowerCase(java.util.Locale.ROOT))
+      val u = new Node(Node.Union, sorted.map(_._1).mkString(" | "))
+      u.nullable = nullable
+      u.members = sorted.map(_._2)
+      u.memberNames = sorted.map(_._1)
+      u
+    }
+
+    private def named(name: String): Node = {
+      val lower = name.toLowerCase(java.util.Locale.ROOT)
+      nodes.get(lower) match {
+        case Some(n) => return n
+        case None =>
+      }
+      val decl = declared.getOrElse(lower, throw new EncodeException(s"the descriptor names the type $name and does not declare it"))
+      decl.is match {
+        case Shape.Over(carrier) =>
+          if (resolving(lower)) throw new EncodeException(s"the type ${decl.name} is over itself")
+          resolving += lower
+          var n =
+            try compile(carrier)
+            catch { case e: EncodeException => throw e.at(decl.name) }
+            finally resolving -= lower
+          // A union the model names is called by the name.
+          if (n.kind == Node.Union || n.kind == Node.Nullable) n = n.copyNamed(decl.name)
+          nodes(lower) = n
+          n
+        case Shape.Record(fields) =>
+          val n = new Node(Node.Record, decl.name)
+          nodes(lower) = n
+          this.fields(n, fields)
+          n
+        case Shape.Enum(cases) =>
+          val n = new Node(Node.Enum, decl.name)
+          nodes(lower) = n
+          if (cases.isEmpty) throw new EncodeException(s"${decl.name}: an enum with no case")
+          val seen = mutable.Set.empty[String]
+          val built = cases.map { k =>
+            if (k.name.isEmpty || !seen.add(k.name.toLowerCase(java.util.Locale.ROOT))) throw new EncodeException(decl.name + ": the case \"" + k.name + "\" is declared twice, or has no name")
+            val record = k.fields.map { fs =>
+              if (fs.isEmpty) throw new EncodeException(s"${decl.name}.${k.name}: a case that has fields has one field at the least")
+              val r = new Node(Node.Record, decl.name + "." + k.name)
+              this.fields(r, fs)
+              n.anyFields = true
+              r
+            }.orNull
+            (k.name, record)
+          }.sortBy(_._1.toLowerCase(java.util.Locale.ROOT))
+          n.caseNames = built.map(_._1)
+          n.caseRecords = built.map(_._2)
+          n
+      }
+    }
+
+    private def fields(n: Node, fields: Vector[Field]): Unit = {
+      val byLower = mutable.Map.empty[String, Int]
+      n.fields = new Array[NodeField](fields.length)
+      for ((f, i) <- fields.zipWithIndex) {
+        val lower = f.name.toLowerCase(java.util.Locale.ROOT)
+        if (f.name.isEmpty || byLower.contains(lower)) throw new EncodeException(n.name + ": the field \"" + f.name + "\" is declared twice, or has no name")
+        if (lower == "case") throw new EncodeException(s"${n.name}: case is not a field's name")
+        val tpe = try compile(f.tpe) catch { case e: EncodeException => throw e.at(n.name + "." + f.name) }
+        byLower(lower) = i
+        val nf = new NodeField(f.name, lower, tpe)
+        n.fields(i) = nf
+        f.default.foreach { text =>
+          nf.hasDefault = true
+          defaults += ((nf, text, n.name + "." + f.name))
+        }
+      }
+      n.byLower = byLower.toMap
+      n.wire = fields.indices.sortBy(i => n.fields(i).lower).toArray
+      n.fieldList = fields.map(_.name).mkString(", ")
+    }
+
+    /** Writes a node's canonical text. open: the records and enums being written, innermost first. */
+    private def writeText(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit = n.kind match {
+      case Node.Prim => b.append(n.name.toLowerCase(java.util.Locale.ROOT))
+      case Node.List =>
+        b.append('[')
+        writeText(b, n.elem, open)
+        b.append(']')
+      case Node.Map =>
+        b.append("map[")
+        writeText(b, n.key, open)
+        b.append(',')
+        writeText(b, n.elem, open)
+        b.append(']')
+      case Node.Nullable =>
+        writeText(b, n.elem, open)
+        b.append("|null")
+      case Node.Union =>
+        for (i <- n.members.indices) {
+          if (i > 0) b.append('|')
+          val m = n.members(i)
+          // A type over Str is a member by the type's own name.
+          if (m.kind != Node.Prim || !n.memberNames(i).equalsIgnoreCase(Type.word(m.prim))) b.append(n.memberNames(i).toLowerCase(java.util.Locale.ROOT)).append('=')
+          writeText(b, m, open)
+        }
+        if (n.nullable) b.append("|null")
+      case _ =>
+        val at = open.indexWhere(_ eq n)
+        if (at >= 0) b.append('^').append(at)
+        else if (n.kind == Node.Record) {
+          b.append("record{")
+          writeFields(b, n, n :: open)
+          b.append('}')
+        } else {
+          b.append("enum{")
+          for (i <- n.caseNames.indices) {
+            if (i > 0) b.append(',')
+            b.append(n.caseNames(i).toLowerCase(java.util.Locale.ROOT))
+            if (n.caseRecords(i) != null) {
+              b.append('(')
+              // A case's fields are not a record of their own in the text: ^n counts the enum.
+              writeFields(b, n.caseRecords(i), n :: open)
+              b.append(')')
+            }
+          }
+          b.append('}')
+        }
+    }
+
+    private def writeFields(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit =
+      for (at <- n.wire.indices) {
+        val f = n.fields(n.wire(at))
+        if (at > 0) b.append(',')
+        b.append(f.lower)
+        if (f.hasDefault) b.append('?')
+        b.append(':')
+        writeText(b, f.tpe, open)
+      }
+  }
+}
