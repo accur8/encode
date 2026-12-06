@@ -1,0 +1,1394 @@
+[
+ {
+  "about": "a field added with a default, a field added that is nullable, and a field dropped",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "legacy",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "priority",
+        "type": "Int",
+        "default": {
+         "value": 3
+        }
+       },
+       {
+        "name": "tags",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "List",
+           "of": "Str"
+          },
+          "Null"
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "id": "A1",
+     "note": null,
+     "qty": 2,
+     "legacy": "x"
+    },
+    "reader": {
+     "id": "A1",
+     "note": null,
+     "qty": 2,
+     "priority": 3,
+     "tags": null
+    }
+   },
+   {
+    "writer": {
+     "id": "A2",
+     "note": "rush",
+     "qty": 5,
+     "legacy": ""
+    },
+    "reader": {
+     "id": "A2",
+     "note": "rush",
+     "qty": 5,
+     "priority": 3,
+     "tags": null
+    }
+   }
+  ]
+ },
+ {
+  "about": "the reader needs a field the writer's schema does not have, with no default",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "priority",
+        "type": "Int",
+        "default": {
+         "value": 3
+        }
+       },
+       {
+        "name": "tags",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "List",
+           "of": "Str"
+          },
+          "Null"
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "legacy",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "refused": "Order: the reader needs legacy, the writer's schema has no legacy, and legacy has no default"
+ },
+ {
+  "about": "a record inside a list gains a field: the rest of the message is copied",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "lines",
+        "type": {
+         "case": "List",
+         "of": {
+          "case": "Named",
+          "name": "Line"
+         }
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Line",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "sku",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "lines",
+        "type": {
+         "case": "List",
+         "of": {
+          "case": "Named",
+          "name": "Line"
+         }
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Line",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "sku",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "unit",
+        "type": "Str",
+        "default": {
+         "value": "ea"
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "id": "A1",
+     "lines": [
+      {
+       "sku": "x",
+       "qty": 2
+      },
+      {
+       "sku": "y",
+       "qty": 1
+      }
+     ]
+    },
+    "reader": {
+     "id": "A1",
+     "lines": [
+      {
+       "sku": "x",
+       "qty": 2,
+       "unit": "ea"
+      },
+      {
+       "sku": "y",
+       "qty": 1,
+       "unit": "ea"
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "about": "an enum gains a case: the writer's cases are matched by name, though their indexes move",
+  "writer": {
+   "types": [
+    {
+     "name": "Ticket",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "level",
+        "type": {
+         "case": "Named",
+         "name": "Level"
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Level",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "low",
+        "fields": null
+       },
+       {
+        "name": "high",
+        "fields": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Ticket"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Ticket",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "level",
+        "type": {
+         "case": "Named",
+         "name": "Level"
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Level",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "low",
+        "fields": null
+       },
+       {
+        "name": "high",
+        "fields": null
+       },
+       {
+        "name": "critical",
+        "fields": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Ticket"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "level": "low"
+    },
+    "reader": {
+     "level": "low"
+    }
+   },
+   {
+    "writer": {
+     "level": "high"
+    },
+    "reader": {
+     "level": "high"
+    }
+   }
+  ]
+ },
+ {
+  "about": "the writer's enum has a case the reader's does not: refused at the message that holds the case",
+  "writer": {
+   "types": [
+    {
+     "name": "Ticket",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "level",
+        "type": {
+         "case": "Named",
+         "name": "Level"
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Level",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "low",
+        "fields": null
+       },
+       {
+        "name": "high",
+        "fields": null
+       },
+       {
+        "name": "critical",
+        "fields": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Ticket"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Ticket",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "level",
+        "type": {
+         "case": "Named",
+         "name": "Level"
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Level",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "low",
+        "fields": null
+       },
+       {
+        "name": "high",
+        "fields": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Ticket"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "level": "high"
+    },
+    "reader": {
+     "level": "high"
+    }
+   }
+  ],
+  "refusedMessages": [
+   {
+    "writer": {
+     "level": "critical"
+    },
+    "at": "Ticket.level: Level: the writer's case critical is not a case of the reader's Level"
+   }
+  ]
+ },
+ {
+  "about": "an enum's case with fields gains a field, and a case without fields gains fields",
+  "writer": {
+   "types": [
+    {
+     "name": "Outcome",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "ok",
+        "fields": null
+       },
+       {
+        "name": "failed",
+        "fields": [
+         {
+          "name": "code",
+          "type": "Int",
+          "default": null
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Outcome"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Outcome",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "ok",
+        "fields": [
+         {
+          "name": "at",
+          "type": {
+           "case": "Union",
+           "members": [
+            "Timestamp",
+            "Null"
+           ]
+          },
+          "default": null
+         }
+        ]
+       },
+       {
+        "name": "failed",
+        "fields": [
+         {
+          "name": "code",
+          "type": "Int",
+          "default": null
+         },
+         {
+          "name": "reason",
+          "type": "Str",
+          "default": {
+           "value": ""
+          }
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Outcome"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "case": "failed",
+     "code": 7
+    },
+    "reader": {
+     "case": "failed",
+     "code": 7,
+     "reason": ""
+    }
+   },
+   {
+    "writer": "ok",
+    "reader": {
+     "case": "ok",
+     "at": null
+    }
+   }
+  ]
+ },
+ {
+  "about": "a union gains a member: the writer's members are matched by name, though their indexes move",
+  "writer": {
+   "types": [
+    {
+     "name": "Home",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "pet",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "Named",
+           "name": "Dog"
+          },
+          {
+           "case": "Named",
+           "name": "Cat"
+          }
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Cat",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Dog",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Home"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Home",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "pet",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "Named",
+           "name": "Dog"
+          },
+          {
+           "case": "Named",
+           "name": "Cat"
+          },
+          {
+           "case": "Named",
+           "name": "Bird"
+          }
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Bird",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Cat",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Dog",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Home"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "pet": {
+      "Dog": {
+       "name": "Rex"
+      }
+     }
+    },
+    "reader": {
+     "pet": {
+      "Dog": {
+       "name": "Rex"
+      }
+     }
+    }
+   },
+   {
+    "writer": {
+     "pet": {
+      "Cat": {
+       "name": "Tom"
+      }
+     }
+    },
+    "reader": {
+     "pet": {
+      "Cat": {
+       "name": "Tom"
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "about": "the writer's union has a member the reader's does not: refused at the message that holds the member",
+  "writer": {
+   "types": [
+    {
+     "name": "Home",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "pet",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "Named",
+           "name": "Dog"
+          },
+          {
+           "case": "Named",
+           "name": "Cat"
+          },
+          {
+           "case": "Named",
+           "name": "Bird"
+          }
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Bird",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Cat",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Dog",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Home"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Home",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "pet",
+        "type": {
+         "case": "Union",
+         "members": [
+          {
+           "case": "Named",
+           "name": "Dog"
+          },
+          {
+           "case": "Named",
+           "name": "Cat"
+          }
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Cat",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    },
+    {
+     "name": "Dog",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "name",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Home"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "pet": {
+      "Cat": {
+       "name": "Tom"
+      }
+     }
+    },
+    "reader": {
+     "pet": {
+      "Cat": {
+       "name": "Tom"
+      }
+     }
+    }
+   }
+  ],
+  "refusedMessages": [
+   {
+    "writer": {
+     "pet": {
+      "Bird": {
+       "name": "Tweety"
+      }
+     }
+    },
+    "at": "Home.pet: Bird | Cat | Dog: the writer's member Bird is not a member of the reader's Cat | Dog"
+   }
+  ]
+ },
+ {
+  "about": "a field whose type changed",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "qty",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "refused": "Order.qty: the writer's type is Int and the reader's is Str"
+ },
+ {
+  "about": "a field that may be null for the writer and may not for the reader",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "note",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "refused": "Order.note: the writer's type is Str?, which may be null, and the reader's is Str, which may not"
+ },
+ {
+  "about": "a field that may not be null for the writer and may for the reader",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "note",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "note": "x"
+    },
+    "reader": {
+     "note": "x"
+    }
+   }
+  ]
+ },
+ {
+  "about": "a record that holds itself gains a field",
+  "writer": {
+   "types": [
+    {
+     "name": "Tree",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "value",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "children",
+        "type": {
+         "case": "List",
+         "of": {
+          "case": "Named",
+          "name": "Tree"
+         }
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Tree"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Tree",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "value",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "label",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       },
+       {
+        "name": "children",
+        "type": {
+         "case": "List",
+         "of": {
+          "case": "Named",
+          "name": "Tree"
+         }
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Tree"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "value": 1,
+     "children": [
+      {
+       "value": 2,
+       "children": []
+      },
+      {
+       "value": 3,
+       "children": [
+        {
+         "value": 4,
+         "children": []
+        }
+       ]
+      }
+     ]
+    },
+    "reader": {
+     "value": 1,
+     "label": null,
+     "children": [
+      {
+       "value": 2,
+       "label": null,
+       "children": []
+      },
+      {
+       "value": 3,
+       "label": null,
+       "children": [
+        {
+         "value": 4,
+         "label": null,
+         "children": []
+        }
+       ]
+      }
+     ]
+    }
+   }
+  ]
+ },
+ {
+  "about": "a nil the writer wrote for a field with a default is the writer's default, which the reader's field does not have",
+  "writer": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": {
+         "value": 1
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Order",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "id",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "qty",
+        "type": "Int",
+        "default": null
+       },
+       {
+        "name": "note",
+        "type": {
+         "case": "Union",
+         "members": [
+          "Str",
+          "Null"
+         ]
+        },
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Order"
+   }
+  },
+  "messages": [
+   {
+    "writerMsgpack": "92a24131c0",
+    "reader": {
+     "id": "A1",
+     "qty": 1,
+     "note": null
+    }
+   }
+  ]
+ }
+]

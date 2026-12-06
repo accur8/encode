@@ -1,0 +1,509 @@
+package encode
+
+import (
+	"fmt"
+	"strings"
+)
+
+// A Transcoder rewrites a message written in the msgpack form of one schema, the writer's, into the msgpack form
+// of another, the reader's (spec/README.md, section 10). The reader's generated code, or the reader's Schema,
+// then reads the rewritten message as one written under the reader's own schema.
+//
+// NewTranscoder compares the two schemas once and refuses a pair it cannot rewrite, naming the type and the
+// field. Transcode then follows that plan for each message:
+//
+//   - a field is matched by name, so fields can be added, dropped and moved;
+//   - a field the reader has and the writer does not is given the reader's default, or null when the field is
+//     nullable;
+//   - a field the writer has and the reader does not is passed over;
+//   - an enum's case and a union's member are matched by name, so cases and members can be added;
+//   - a part whose canonical text is the same in both schemas is copied as bytes.
+//
+// What the plan refuses: a field the reader needs with no default and not nullable, a field whose type changed,
+// and a field that was nullable for the writer and is not for the reader. What Transcode refuses, at the message:
+// a case or a member the writer has and the reader does not, when the message holds one.
+type Transcoder struct {
+	writer, reader *Schema
+	root           *plan
+	same           bool
+}
+
+// NewTranscoder makes the plan that rewrites messages of the writer's schema into the reader's.
+func NewTranscoder(writer, reader *Schema) (*Transcoder, error) {
+	t := &Transcoder{writer: writer, reader: reader}
+	if writer.hash == reader.hash {
+		t.same = true
+		return t, nil
+	}
+	p := &planner{plans: map[[2]*node]*plan{}, texts: map[*node]string{}}
+	root, err := p.plan(writer.root, reader.root)
+	if err != nil {
+		return nil, err
+	}
+	t.root = root
+	return t, nil
+}
+
+// Transcode rewrites one message of the writer's schema into the reader's. A message of two schemas with one
+// hash is answered as it is.
+func (t *Transcoder) Transcode(msg []byte) ([]byte, error) {
+	if t.same {
+		return msg, nil
+	}
+	r := NewReader(msg)
+	out, err := t.root.run(r, make([]byte, 0, len(msg)))
+	if err != nil {
+		return nil, err
+	}
+	if err := r.Done(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+type planKind int
+
+const (
+	// pCopy: the two types are one on the wire; the value is copied as bytes.
+	pCopy planKind = iota
+	pNullable
+	pList
+	pMap
+	pRecord
+	pEnum
+	pUnion
+)
+
+// plan is how one value of the writer's type becomes a value of the reader's type.
+type plan struct {
+	kind planKind
+	// writer and reader are the two types, for an error to name.
+	writer, reader *node
+	// elem: pNullable's type, pList's element, pMap's value.
+	elem *plan
+
+	// pRecord: for each of the reader's fields in the order of the msgpack form, where its value comes from.
+	fields       []fieldPlan
+	writerFields int
+
+	// pEnum and pUnion: for each of the writer's cases or members, the reader's, or -1 for none.
+	to []int
+	// pEnum: for each of the writer's cases, how the case's fields become the reader's case's fields; nil for a
+	// case whose fields the reader's case does not have (fields are dropped) or for a case with no fields on
+	// either side.
+	cases []*plan
+	// pUnion: for each of the writer's members, the plan to the reader's member.
+	members []*plan
+}
+
+// fieldPlan is one field of the reader's record: the writer's field at position `from` in the writer's msgpack
+// form, read by `plan`; or, with from -1, null, which the reader reads as the field's default or as null.
+type fieldPlan struct {
+	from int
+	plan *plan
+	// writerField: a writer may write nil for a field with a default, and Transcode then rewrites the writer's
+	// default in its place.
+	writerField *nodeField
+	readerField *nodeField
+}
+
+type planner struct {
+	plans map[[2]*node]*plan
+	texts map[*node]string
+}
+
+// text is a type's canonical text, standing alone: two types with one text are one on the wire.
+func (p *planner) text(n *node) string {
+	if t, ok := p.texts[n]; ok {
+		return t
+	}
+	var b strings.Builder
+	_ = writeText(&b, n, nil)
+	p.texts[n] = b.String()
+	return b.String()
+}
+
+func describe(n *node) string {
+	if n.kind == nPrim {
+		return typeWords[n.prim]
+	}
+	return n.name
+}
+
+func (p *planner) plan(w, r *node) (*plan, error) {
+	key := [2]*node{w, r}
+	if pl, ok := p.plans[key]; ok {
+		return pl, nil
+	}
+	if p.text(w) == p.text(r) {
+		pl := &plan{kind: pCopy, writer: w, reader: r}
+		p.plans[key] = pl
+		return pl, nil
+	}
+	// A plan is in the map before its parts are made, so a type that holds itself finds its own plan.
+	pl := &plan{writer: w, reader: r}
+	p.plans[key] = pl
+	err := p.fill(pl, w, r)
+	if err != nil {
+		delete(p.plans, key)
+		return nil, err
+	}
+	return pl, nil
+}
+
+func (p *planner) fill(pl *plan, w, r *node) error {
+	changed := func() error {
+		return fmt.Errorf("the writer's type is %s and the reader's is %s", describe(w), describe(r))
+	}
+	if r.kind == nNullable {
+		if w.kind == nNullable {
+			pl.kind = pNullable
+			elem, err := p.plan(w.elem, r.elem)
+			pl.elem = elem
+			return err
+		}
+		// A type that is nullable for the reader and not for the writer: the writer's value as it is.
+		pl.kind = pNullable
+		elem, err := p.plan(w, r.elem)
+		pl.elem = elem
+		return err
+	}
+	if w.kind == nNullable {
+		if nullable(r) {
+			return changed()
+		}
+		return fmt.Errorf("the writer's type is %s, which may be null, and the reader's is %s, which may not", describe(w), describe(r))
+	}
+	if w.kind != r.kind {
+		return changed()
+	}
+	switch w.kind {
+	case nPrim:
+		// Two prims of different texts are different prims.
+		return changed()
+	case nList:
+		pl.kind = pList
+		elem, err := p.plan(w.elem, r.elem)
+		pl.elem = elem
+		return err
+	case nMap:
+		if w.key.prim != r.key.prim {
+			return changed()
+		}
+		pl.kind = pMap
+		elem, err := p.plan(w.elem, r.elem)
+		pl.elem = elem
+		return err
+	case nRecord:
+		pl.kind = pRecord
+		return p.fillRecord(pl, w, r)
+	case nEnum:
+		pl.kind = pEnum
+		return p.fillEnum(pl, w, r)
+	case nUnion:
+		pl.kind = pUnion
+		return p.fillUnion(pl, w, r)
+	}
+	return changed()
+}
+
+// nullable says whether a reader takes null for a value of the type.
+func nullable(n *node) bool {
+	return n.kind == nNullable || (n.kind == nUnion && n.nullable)
+}
+
+func (p *planner) fillRecord(pl *plan, w, r *node) error {
+	// The writer's fields by name, at their positions in the writer's msgpack form.
+	position := map[string]int{}
+	for at, i := range w.wire {
+		position[w.fields[i].lower] = at
+	}
+	pl.writerFields = len(w.fields)
+	for _, i := range r.wire {
+		rf := &r.fields[i]
+		at, ok := position[rf.lower]
+		if !ok {
+			if rf.hasDefault || nullable(rf.tpe) {
+				pl.fields = append(pl.fields, fieldPlan{from: -1, readerField: rf})
+				continue
+			}
+			return fmt.Errorf("%s: the reader needs %s, the writer's schema has no %s, and %s has no default", r.name, rf.name, rf.name, rf.name)
+		}
+		wf := &w.fields[w.wire[at]]
+		fp, err := p.plan(wf.tpe, rf.tpe)
+		if err != nil {
+			return At(err, r.name+"."+rf.name)
+		}
+		pl.fields = append(pl.fields, fieldPlan{from: at, plan: fp, writerField: wf, readerField: rf})
+	}
+	return nil
+}
+
+func (p *planner) fillEnum(pl *plan, w, r *node) error {
+	byName := map[string]int{}
+	for i, k := range r.cases {
+		byName[strings.ToLower(k.name)] = i
+	}
+	pl.to = make([]int, len(w.cases))
+	pl.cases = make([]*plan, len(w.cases))
+	for i, k := range w.cases {
+		j, ok := byName[strings.ToLower(k.name)]
+		if !ok {
+			pl.to[i] = -1
+			continue
+		}
+		pl.to[i] = j
+		rk := r.cases[j]
+		switch {
+		case rk.record == nil:
+			// The reader's case has no fields: the writer's fields, if any, are dropped.
+		case k.record == nil:
+			// The reader's case has fields and the writer's has none: each of the reader's fields is given its
+			// default or null.
+			cp, err := p.plan(&node{kind: nRecord, name: w.name + "." + k.name, byLower: map[string]int{}}, rk.record)
+			if err != nil {
+				return err
+			}
+			pl.cases[i] = cp
+		default:
+			cp, err := p.plan(k.record, rk.record)
+			if err != nil {
+				return err
+			}
+			pl.cases[i] = cp
+		}
+	}
+	return nil
+}
+
+func (p *planner) fillUnion(pl *plan, w, r *node) error {
+	if w.nullable && !r.nullable {
+		return fmt.Errorf("the writer's type is %s, which may be null, and the reader's is %s, which may not", describe(w), describe(r))
+	}
+	byName := map[string]int{}
+	for i, name := range r.memberNames {
+		byName[strings.ToLower(name)] = i
+	}
+	pl.to = make([]int, len(w.members))
+	pl.members = make([]*plan, len(w.members))
+	for i, name := range w.memberNames {
+		j, ok := byName[strings.ToLower(name)]
+		if !ok {
+			pl.to[i] = -1
+			continue
+		}
+		mp, err := p.plan(w.members[i], r.members[j])
+		if err != nil {
+			return At(err, r.name+"."+r.memberNames[j])
+		}
+		pl.to[i] = j
+		pl.members[i] = mp
+	}
+	return nil
+}
+
+// run reads one value of the writer's type from rd and appends the reader's form of the value to b.
+func (pl *plan) run(rd *Reader, b []byte) ([]byte, error) {
+	switch pl.kind {
+	case pCopy:
+		start := rd.i
+		if err := rd.Skip(); err != nil {
+			return nil, At(err, describe(pl.writer))
+		}
+		return append(b, rd.b[start:rd.i]...), nil
+	case pNullable:
+		if rd.Nil() {
+			return AppendNil(b), nil
+		}
+		return pl.elem.run(rd, b)
+	case pList:
+		count, err := rd.ArrayLen()
+		if err != nil {
+			return nil, At(err, describe(pl.writer))
+		}
+		b = AppendArrayLen(b, count)
+		for i := 0; i < count; i++ {
+			if b, err = pl.elem.run(rd, b); err != nil {
+				return nil, At(err, fmt.Sprintf("[%d]", i))
+			}
+		}
+		return b, nil
+	case pMap:
+		count, err := rd.MapLen()
+		if err != nil {
+			return nil, At(err, describe(pl.writer))
+		}
+		b = AppendMapLen(b, count)
+		for i := 0; i < count; i++ {
+			start := rd.i
+			if err := rd.Skip(); err != nil {
+				return nil, err
+			}
+			b = append(b, rd.b[start:rd.i]...)
+			if b, err = pl.elem.run(rd, b); err != nil {
+				return nil, At(err, fmt.Sprintf("[%d]", i))
+			}
+		}
+		return b, nil
+	case pRecord:
+		return pl.runRecord(rd, b)
+	case pEnum:
+		return pl.runEnum(rd, b)
+	case pUnion:
+		return pl.runUnion(rd, b)
+	}
+	return nil, fmt.Errorf("%s: not a plan a transcoder runs", describe(pl.reader))
+}
+
+func (pl *plan) runRecord(rd *Reader, b []byte) ([]byte, error) {
+	if err := rd.Record(pl.writerFields, pl.writer.name); err != nil {
+		return nil, err
+	}
+	// Where each of the writer's fields starts: the reader's order is not the writer's.
+	starts := make([]int, pl.writerFields)
+	for i := range starts {
+		starts[i] = rd.i
+		if err := rd.Skip(); err != nil {
+			return nil, At(err, pl.writer.name+"."+pl.writer.fields[pl.writer.wire[i]].name)
+		}
+	}
+	end := rd.i
+	b = AppendArrayLen(b, len(pl.fields))
+	for _, f := range pl.fields {
+		if f.from < 0 {
+			b = AppendNil(b)
+			continue
+		}
+		field := &Reader{b: rd.b, i: starts[f.from]}
+		if f.writerField.hasDefault && field.Nil() {
+			// A nil for a field with a default is the writer's default (spec/README.md, section 3), which may
+			// not be the reader's: the writer's default, in the writer's form, is rewritten in its place.
+			def, err := f.writerField.tpe.append(nil, f.writerField.def)
+			if err != nil {
+				return nil, At(err, pl.reader.name+"."+f.readerField.name)
+			}
+			field = NewReader(def)
+		}
+		var err error
+		if b, err = f.plan.run(field, b); err != nil {
+			return nil, At(err, pl.reader.name+"."+f.readerField.name)
+		}
+	}
+	rd.i = end
+	return b, nil
+}
+
+func (pl *plan) runEnum(rd *Reader, b []byte) ([]byte, error) {
+	w := pl.writer
+	tagged := rd.IsArray()
+	var i int64
+	var err error
+	if tagged {
+		i, err = rd.Tagged()
+	} else {
+		i, err = rd.Int()
+	}
+	if err != nil {
+		return nil, At(err, w.name)
+	}
+	if i < 0 || i >= int64(len(w.cases)) || (w.cases[i].record != nil) != tagged {
+		what := "a case without fields"
+		if tagged {
+			what = "a case with fields"
+		}
+		return nil, NoCase(w.name, i, what)
+	}
+	j := pl.to[i]
+	if j < 0 {
+		return nil, fmt.Errorf("%s: the writer's case %s is not a case of the reader's %s", w.name, w.cases[i].name, pl.reader.name)
+	}
+	rk := pl.reader.cases[j]
+	if rk.record == nil {
+		if tagged {
+			if err := rd.Skip(); err != nil {
+				return nil, At(err, w.name+"."+w.cases[i].name)
+			}
+		}
+		return AppendInt(b, int64(j)), nil
+	}
+	b = AppendInt(AppendArrayLen(b, 2), int64(j))
+	if tagged {
+		return pl.cases[i].run(rd, b)
+	}
+	// The writer's case has no fields: an empty record stands for them.
+	return pl.cases[i].run(NewReader([]byte{0x90}), b)
+}
+
+func (pl *plan) runUnion(rd *Reader, b []byte) ([]byte, error) {
+	w := pl.writer
+	if w.nullable && rd.Nil() {
+		return AppendNil(b), nil
+	}
+	i, err := rd.Tagged()
+	if err != nil {
+		return nil, At(err, w.name)
+	}
+	if i < 0 || i >= int64(len(w.members)) {
+		return nil, NoCase(w.name, i, "a member")
+	}
+	j := pl.to[i]
+	if j < 0 {
+		return nil, fmt.Errorf("%s: the writer's member %s is not a member of the reader's %s", w.name, w.memberNames[i], pl.reader.name)
+	}
+	b = AppendInt(AppendArrayLen(b, 2), int64(j))
+	if b, err = pl.members[i].run(rd, b); err != nil {
+		return nil, At(err, w.name)
+	}
+	return b, nil
+}
+
+// Skip reads past one value of any type the msgpack form has.
+func (r *Reader) Skip() error {
+	if r.i >= len(r.b) {
+		return r.not("a value")
+	}
+	c := r.b[r.i]
+	switch {
+	case c < 0x80, c >= 0xe0, c == 0xc0, c == 0xc2, c == 0xc3:
+		r.i++
+		return nil
+	case c >= 0xcc && c <= 0xd3:
+		_, err := r.Int()
+		return err
+	case c&0xe0 == 0xa0, c >= 0xd9 && c <= 0xdb:
+		_, err := r.Str()
+		return err
+	case c >= 0xc4 && c <= 0xc6:
+		n, err := r.length(1<<(c-0xc4), "bytes")
+		if err != nil {
+			return err
+		}
+		if _, ok := r.take(n); !ok {
+			return fmt.Errorf("the message ends inside %d bytes at byte %d", n, r.i)
+		}
+		return nil
+	case c&0xf0 == 0x90, c == 0xdc, c == 0xdd:
+		n, err := r.ArrayLen()
+		if err != nil {
+			return err
+		}
+		for i := 0; i < n; i++ {
+			if err := r.Skip(); err != nil {
+				return err
+			}
+		}
+		return nil
+	case c&0xf0 == 0x80, c == 0xde, c == 0xdf:
+		n, err := r.MapLen()
+		if err != nil {
+			return err
+		}
+		for i := 0; i < 2*n; i++ {
+			if err := r.Skip(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return r.not("a value")
+}
