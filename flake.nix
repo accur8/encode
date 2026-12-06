@@ -12,7 +12,7 @@
     in {
       devShells = forAllSystems (pkgs: rec {
         default = pkgs.mkShell {
-          packages = [ pkgs.go_1_26 pkgs.gopls pkgs.protobuf pkgs.protoc-gen-go pkgs.jdk21 pkgs.sbt pkgs.nodejs_24 ];
+          packages = [ pkgs.go_1_26 pkgs.gopls pkgs.protobuf pkgs.protoc-gen-go pkgs.jdk21 pkgs.sbt pkgs.nodejs_24 pkgs.python3 ];
         };
         # The TypeScript library's tests in Chromium, Firefox and WebKit (ts/browser/run.ts). playwright-core in
         # ts/package.json is held to the version of these browsers.
