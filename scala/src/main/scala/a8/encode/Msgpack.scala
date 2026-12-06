@@ -302,4 +302,23 @@ object Encode {
     */
   def noCase(name: String, index: Long, what: String): EncodeException =
     new EncodeException(s"$name: the index $index is not $what of $name")
+
+  /** body, an error from body said to be met at `where`: what generated code reads and writes each field in. */
+  inline def at[A](where: String)(inline body: A): A =
+    try body catch { case e: EncodeException => throw e.at(where) }
+
+  /** The member "case" of a JSON object that is an enum's case with fields, as JsonReader.keyIs takes a name. */
+  val caseName: Array[Byte] = JsonReader.name("case")
+
+  /** The error of writing an enum or a union that holds no case: null. */
+  def noCaseSet(name: String): EncodeException = new EncodeException(s"$name: no case is set")
+
+  /** The error of a JSON object that does not have a field that has no default. path: the record and the field. */
+  def jsonMissing(path: String): EncodeException = new EncodeException(s"$path: the field is missing and has no default")
+
+  /** The error of a JSON object that holds one field twice: under one name, or under two that differ only in case. */
+  def jsonTwice(path: String): EncodeException = new EncodeException(s"$path: the object holds the field twice")
+
+  /** The error of a case that has fields written in JSON as the case's name alone. */
+  def jsonNoValue(path: String): EncodeException = new EncodeException(s"$path: the case has fields, and the text has the case with none")
 }
