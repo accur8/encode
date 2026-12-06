@@ -6,7 +6,7 @@ ThisBuild / organization := "io.accur8"
 // The version is of accur8's form, <number>-<yyyyMMdd_HHmm>_<branch>, which is the form locus lists in
 // maven-metadata.xml: the time is the commit's, in UTC, and the branch has its letters and digits only. So a
 // commit has one version, and a published build is never published again under the same version. A release is
-// published from main. (The same scheme as the mesh repository's Scala client.)
+// published from master. (The same scheme as the mesh repository's Scala client.)
 ThisBuild / version := {
   def git(args: String*): String = try Process("git" +: args, None, "TZ" -> "UTC").!!.trim catch { case _: Throwable => "" }
   val at = git("show", "-s", "--format=%cd", "--date=format-local:%Y%m%d_%H%M", "HEAD")
@@ -45,7 +45,7 @@ lazy val encode = (project in file("."))
     name := "encode",
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
     libraryDependencies += "org.scalameta" %% "munit" % "1.0.0" % Test,
-    licenses := Seq("Accur8 License 1.0" -> url("https://github.com/accur8/encode/blob/main/LICENSE")),
+    licenses := Seq("Accur8 License 1.0" -> url("https://github.com/accur8/encode/blob/master/LICENSE")),
     homepage := Some(url("https://github.com/accur8/encode")),
     publishMavenStyle := true,
     publishTo := {

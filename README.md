@@ -26,7 +26,7 @@ message straight from the bytes into the message's type.
 
 ## Working here
 
-GitHub runs every library's tests on each push to main (.github/workflows/test.yml), in the dev shell below.
+GitHub runs every library's tests on each push to master (.github/workflows/test.yml), in the dev shell below.
 
     nix develop --command go test ./...
     nix develop --command bash -c 'cd scala && sbt test'
