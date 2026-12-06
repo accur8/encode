@@ -2,6 +2,7 @@
   "name": "@accur8/encode",
   "version": "0.1.0",
   "description": "Accur8 Encode: write and read typed messages in msgpack and JSON. The TypeScript library.",
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "main": "dist/src/index.js",
   "types": "dist/src/index.d.ts",

@@ -32,3 +32,19 @@ GitHub runs every library's tests on each push to main (.github/workflows/test.y
     nix develop --command bash -c 'cd scala && sbt test'
     nix develop --command bash -c 'cd ts && npm ci && npm test'
     nix develop .#browser --command bash -c 'cd ts && npm ci && npm run test:browser'   # Chromium, Firefox, WebKit
+
+## Publishing
+
+The Go library is published by a tag on GitHub (`v0.1.1`): the Go module proxy fetches the tag.
+
+The Scala and TypeScript libraries are published to locus, accur8's artifact repository, from a machine whose
+`~/.a8/repo.properties` holds locus's addresses and credentials. A release is what a project depends on; a
+snapshot is culled after 60 days. Both refuse to publish over a version that is there already.
+
+    nix develop --command bash -c 'cd scala && sbt test publishRelease'   # io.accur8 % encode_3 % 0.1.0-<yyyyMMdd_HHmm>_<branch>
+    nix develop --command ts/publish.py --release                         # @accur8/encode@0.1.0-<commit>
+
+A project installs the TypeScript library with one line in its `.npmrc`, `@accur8:registry=<repo_url>/npm/`, and
+`npm install @accur8/encode`. Publishing to Maven Central and the npm registry is for later.
+
+The libraries are under the Accur8 License 1.0 (LICENSE).
