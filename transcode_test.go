@@ -161,6 +161,27 @@ func TestTranscodeShortMessages(t *testing.T) {
 	}
 }
 
+// A descriptor is compiled only for the hash it has.
+func TestCompileDescriptorJSON(t *testing.T) {
+	text := []byte(`{"types":[],"root":"Str"}`)
+	s, err := CompileDescriptorJSON(text, "")
+	if err == nil || !strings.HasPrefix(err.Error(), "the descriptor has the schema hash ") {
+		t.Fatalf("%v, %v", s, err)
+	}
+	str, _ := Compile(&Descriptor{Root: Type{Kind: TStr}})
+	want := str.HashHex()
+	if _, err := CompileDescriptorJSON(text, want); err != nil {
+		t.Fatal(err)
+	}
+	c := Codec[string]{Name: "S", Schema: want, Descriptor: string(text)}
+	if s, err := c.CompileDescriptor(); err != nil || s.HashHex() != want {
+		t.Fatalf("%v, %v", s, err)
+	}
+	if _, err := (Codec[string]{Name: "S", Schema: want}).CompileDescriptor(); err == nil {
+		t.Fatal("a codec with no descriptor compiles")
+	}
+}
+
 // Two schemas of one hash: Transcode answers the message as it is.
 func TestTranscodeSameSchema(t *testing.T) {
 	d := &Descriptor{Root: Type{Kind: TStr}}

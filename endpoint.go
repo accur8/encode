@@ -22,6 +22,36 @@ type Codec[T any] struct {
 	// JSONSchema is the message as a JSON Schema: `required` is the fields a writer must give, and a property's
 	// `default` is what the field is when the message leaves the field out.
 	JSONSchema string
+	// Descriptor is the message's descriptor in the JSON form (spec/README.md, section 8): what a reader that
+	// holds another schema of the message needs to transcode it (section 10). Empty in a codec generated before
+	// descriptors were.
+	Descriptor string
+}
+
+// CompileDescriptor is the Schema of the codec's Descriptor, and an error when the Descriptor is missing, does
+// not compile, or does not have the codec's schema hash.
+func (c Codec[T]) CompileDescriptor() (*Schema, error) {
+	if c.Descriptor == "" {
+		return nil, fmt.Errorf("%s: the codec has no descriptor", c.Name)
+	}
+	return CompileDescriptorJSON([]byte(c.Descriptor), c.Schema)
+}
+
+// CompileDescriptorJSON reads a descriptor in the JSON form and compiles it, and refuses one whose schema hash is
+// not `hash` (64 hex digits): a descriptor is trusted for the hash it says it has only when it has that hash.
+func CompileDescriptorJSON(text []byte, hash string) (*Schema, error) {
+	d, err := ReadDescriptorJSON(text)
+	if err != nil {
+		return nil, fmt.Errorf("the descriptor: %w", err)
+	}
+	s, err := Compile(d)
+	if err != nil {
+		return nil, fmt.Errorf("the descriptor: %w", err)
+	}
+	if s.HashHex() != hash {
+		return nil, fmt.Errorf("the descriptor has the schema hash %s, not %s", s.HashHex(), hash)
+	}
+	return s, nil
 }
 
 // EncodeJSON is m in JSON.
