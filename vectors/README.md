@@ -8,6 +8,15 @@ by the type's descriptor, with values of the type in both forms and inputs a rea
 
 The Go library runs them in vectors_test.go, the Scala library in
 scala/src/test/scala/a8/encode/VectorsTest.scala, and the TypeScript library in ts/test/vectors.test.ts.
+resolve/ holds the vectors of transcoding (spec/README.md, section 10). A group pairs a writer's descriptor with a
+reader's: `messages`, each a value the writer writes (`writer`, in JSON, or `writerMsgpack`, in hex) and what the
+reader reads once the message is transcoded (`reader`, in JSON); `refused`, the error that refuses the pair; and
+`refusedMessages`, each a value whose transcoding is refused, and where the error says the problem is. The Go
+library runs them in transcode_test.go.
+
+    resolve/fields.json   fields added, dropped and changed; enums' cases and unions' members added and missing;
+                          a record that holds itself; a nil for a writer's default
+
 ENCODE_PRINT_VECTORS=1 prints what the library makes of each vector in place of holding the library to the file:
 the way to see the bytes of a new vector, which are then checked by hand against the spec before the vector is
 kept.

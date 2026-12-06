@@ -221,7 +221,7 @@ Each of these is something the Go library does one way today with no decision be
 10. Where an error is: each library words the place its own way, and a vector holds only the start of the
     place.
 11. The text of a `Duration`: the units and the rounding, which are checkpoint's today.
-12. Reading under one schema a message written under another.
+12. (Reading under one schema a message written under another: section 10.)
 13. The range of a `Timestamp`. The TypeScript library holds a `Timestamp` as a `Date`, which holds 8.64e15
     milliseconds either side of 1970 (about 275,000 years), and refuses one past that; the Go and the Scala
     libraries read any count of milliseconds 64 bits hold. (A `Duration` has one range in every library, in
@@ -309,3 +309,36 @@ For a type of someone else's library, the mapping also names where the two funct
 
 Every choice a reader makes on a carrier (section 7, point 6) holds for the type. A type whose JSON form is not
 the carrier's JSON form is not made this way: such a type is the library's own, as `Timestamp` is.
+
+## 10. A message written under another schema
+
+A reader that holds the writer's descriptor and its own *transcodes* a msgpack message: rewrites the message
+into the msgpack form of the reader's schema, which the reader then reads as usual. The Go library does this
+(`NewTranscoder`, `Transcode`); the Scala and the TypeScript libraries do not yet. The vectors are
+`vectors/resolve/`.
+
+A transcoder compares the two schemas once, and refuses a pair it cannot rewrite with an error that names the type
+and the field. Two schemas of one hash are not compared: the message is read as it is.
+
+| Writer | Reader | The reader reads |
+|---|---|---|
+| a field | a field of the same name | the field, transcoded |
+| no field of the name | a field with a default | the default |
+| no field of the name | a field that is nullable | null |
+| no field of the name | a field with neither | refused, at the pair |
+| a field | no field of the name | nothing: the field is passed over |
+| a nil for a field with a default | a field | the writer's default, transcoded |
+| a type | the same type, or the type nullable | the value |
+| a nullable type | the type, not nullable | refused, at the pair |
+| a type | another type | refused, at the pair |
+| an enum's case or a union's member | the case or member of the same name | the case or member, at the reader's index |
+| an enum's case or a union's member | no case or member of the name | refused, at the message that holds the case or member |
+| an enum's case with no fields | the case with fields | the case, each field given its default or null |
+| an enum's case with fields | the case with no fields | the case: the fields are passed over |
+
+A part of a message whose canonical text is the same in both schemas is copied as the bytes are. A type is not
+widened (an `Int` read as a `Num`). A record or an enum the model renames is still matched, through the field
+that holds it; a union's member is matched by the name of the member's type, so a member whose type is renamed
+is a member taken out and another put in.
+
+How a reader comes to hold the writer's descriptor (with a call, or asked for by hash) is section 8's point 3.
