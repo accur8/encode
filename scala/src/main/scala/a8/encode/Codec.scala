@@ -8,6 +8,9 @@ import java.nio.charset.StandardCharsets
   * name: the message's name in the model, for an error to say; the name is not on the wire. schema: the schema
   * hash in hex (spec/README.md, section 2). jsonSchema: the message as a JSON Schema: `required` is the fields a
   * writer must give, and a property's `default` is what the field is when the message leaves the field out.
+  * descriptor: the message's descriptor in the JSON form (spec/README.md, section 8), what a reader that holds
+  * another schema of the message needs to transcode it (section 10); empty in a codec generated before
+  * descriptors were.
   */
 final case class Codec[T](
     name: String,
@@ -16,7 +19,19 @@ final case class Codec[T](
     read: Reader => T,
     writeJson: (JsonWriter, T) => Unit,
     readJson: JsonReader => T,
-    jsonSchema: String) {
+    jsonSchema: String,
+    descriptor: String = "") {
+
+  /** The Schema of the codec's descriptor. Refuses a codec with no descriptor, and a descriptor that does not
+    * compile or does not have the codec's schema hash.
+    */
+  def compileDescriptor(): Schema = {
+    if (descriptor.isEmpty) throw new EncodeException(s"$name: the codec has no descriptor")
+    Schema.compileDescriptorJson(descriptor.getBytes(StandardCharsets.UTF_8), schema)
+  }
+
+  /** The descriptor as the bytes an RPC header's requestDescriptor or responseDescriptor carries. */
+  def descriptorBytes: Array[Byte] = descriptor.getBytes(StandardCharsets.UTF_8)
 
   /** m in msgpack. A message that holds an enum or a union with no case set cannot be written. */
   def encode(m: T): Array[Byte] = { val w = new Writer; write(w, m); w.toByteArray }
