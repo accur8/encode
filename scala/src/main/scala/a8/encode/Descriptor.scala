@@ -150,6 +150,18 @@ object Schema {
   /** Checks a Descriptor and makes the Schema of the Descriptor's root. */
   def compile(d: Descriptor): Schema = new Compiler(d).schema()
 
+  /** Reads a descriptor in the JSON form and compiles it, and refuses one whose schema hash is not `hash` (64 hex
+    * digits): a descriptor is trusted for the hash it says it has only when it has that hash. As the Go library's
+    * CompileDescriptorJSON.
+    */
+  def compileDescriptorJson(text: Array[Byte], hash: String): Schema = {
+    val s =
+      try compile(DescriptorMessage.readJson(text))
+      catch { case e: EncodeException => throw e.at("the descriptor") }
+    if (s.hashHex != hash) throw new EncodeException(s"the descriptor has the schema hash ${s.hashHex}, not $hash")
+    s
+  }
+
   private final class Compiler(d: Descriptor) {
     private val declared = mutable.Map.empty[String, Declared]
     private val nodes = mutable.Map.empty[String, Node]
