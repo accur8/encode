@@ -385,7 +385,8 @@ and the registry hold their codecs compiled in.
 
 | Setting | What it says | Default |
 |---|---|---|
-| wait for register | the first write under a schema waits until the registry confirms the schema, and fails when the registry cannot; otherwise the schema is registered in the background, the write goes on, and a registration that fails is tried again at the next write | do not wait |
+| wait for register | the first write under a schema waits until the registry confirms the schema, and fails when the registry cannot; otherwise the schema is registered in the background and the write goes on | do not wait |
+| retry after | how long after a failed registration the next is tried: the first write that long or longer after the failure registers again, and the writes before it do not, so a registry that is down, or an environment with none, is not asked at every write | 1 minute |
 | timeout | how long one call to the resolver may take | 5 seconds |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 

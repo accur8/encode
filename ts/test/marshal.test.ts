@@ -122,7 +122,7 @@ test("a descriptor the caller sent is used before the registry is asked, and kep
   assert.equal(registry.resolves, 0);
 });
 
-test("in the background a write does not wait, and a failed registration is tried again; waiting, a write fails with the registry", async () => {
+test("in the background a write does not wait, and a failed registration is tried again after retryAfterMillis, not before; waiting, a write fails with the registry", async () => {
   let release!: () => void;
   const held = new FakeRegistry(undefined, new Promise<void>((resolve) => (release = resolve)));
   await new MarshalContext({ resolver: held }).writing(writer);
@@ -131,10 +131,13 @@ test("in the background a write does not wait, and a failed registration is trie
   await waitFor(() => held.registers === 1);
 
   const failing = new FakeRegistry("refused");
-  const m = new MarshalContext({ resolver: failing });
+  const m = new MarshalContext({ resolver: failing, retryAfterMillis: 50 });
   await m.writing(writer);
   await waitFor(() => failing.registers === 1);
-  await new Promise((resolve) => setTimeout(resolve, 1));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  for (let i = 0; i < 5; i++) await m.writing(writer);
+  assert.equal(failing.registers, 1, "writes soon after the failure do not ask the registry again");
+  await new Promise((resolve) => setTimeout(resolve, 60));
   await m.writing(writer);
   await waitFor(() => failing.registers === 2);
 
