@@ -76,6 +76,7 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   // from descriptors callers sent, at most MarshalContext.maxSentSchemas
   private val sent = new ConcurrentHashMap[String, Schema]()
   private val registered = new ConcurrentHashMap[String, MarshalContext.Registration]()
+  private val transcoders = new ConcurrentHashMap[(String, String), Transcoder]()
 
   /** Sets the context's configuration. What the context holds is kept: a schema does not change. */
   def configure(c: MarshalConfig): Unit = config = c
@@ -172,22 +173,40 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     r.done.countDown()
   }
 
+  /** The transcoder from the writer's schema to the reader's, made once per pair. */
+  def transcoder(writer: Schema, reader: Schema): Transcoder = {
+    val key = (writer.hashHex, reader.hashHex)
+    val held = transcoders.get(key)
+    if (held != null) held
+    else {
+      val t = Transcoder(writer, reader)
+      if (transcoders.size < MarshalContext.maxSentSchemas) transcoders.put(key, t)
+      t
+    }
+  }
+
   /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
-    * message. A writer's hash nothing resolves is refused with an UnknownSchemaException, or with
-    * UnknownSchema.Pass answered Undecoded. This library does not transcode yet (spec section 10), so a writer's
-    * schema that is resolved and is not the codec's is refused:
-    * FEATURE-20261211-scala-typescript-libraries-transcode.
+    * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the
+    * context looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
+    * UnknownSchemaException, or with UnknownSchema.Pass answered Undecoded.
     */
   def decodeFrom[T](codec: Codec[T], writer: String, bytes: Array[Byte]): Decoded[T] =
     if (writer == codec.schema) Decoded.Message(codec.decode(bytes))
-    else
+    else {
+      val reader =
+        try own(codec)
+        catch { case e: EncodeException => throw new EncodeException(s"${codec.name}: written under the schema $writer, and this program cannot read another schema: ${e.getMessage}") }
       find(writer, Array.emptyByteArray) match {
-        case (Some(_), _) =>
-          throw new EncodeException(s"${codec.name}: written under the schema $writer, and this library does not yet read a message written under another schema")
+        case (Some(ws), _) =>
+          val t =
+            try transcoder(ws, reader)
+            catch { case e: EncodeException => throw new EncodeException(s"${codec.name}: written under the schema $writer, which this program cannot read: ${e.getMessage}") }
+          Decoded.Message(codec.decode(Encode.at(codec.name)(t.transcode(bytes))))
         case (None, failure) =>
           if (config.unknown == UnknownSchema.Pass) Decoded.Undecoded(writer, bytes)
           else throw new UnknownSchemaException(codec.name, writer, failure)
       }
+    }
 }
 
 object MarshalContext {

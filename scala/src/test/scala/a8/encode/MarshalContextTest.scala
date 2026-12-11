@@ -91,11 +91,17 @@ class MarshalContextTest extends munit.FunSuite {
     assert(down.getMessage.contains("the registry is down"), down.getMessage)
   }
 
-  test("a resolved schema that is not the codec's is refused until this library transcodes") {
+  test("a message under another schema is read by the writer's resolved schema, transcoded; the schema is resolved once") {
     val registry = new FakeRegistry
     registry.kept(writer.schema) = bytes(writerDescriptor)
-    val e = intercept[EncodeException](new MarshalContext(MarshalConfig(resolver = Some(registry))).decodeFrom(reader, writer.schema, order))
-    assert(e.getMessage.contains("does not yet read a message written under another schema"), e.getMessage)
+    val m = new MarshalContext(MarshalConfig(resolver = Some(registry)))
+    for (_ <- 1 to 2)
+      m.decodeFrom(reader, writer.schema, order) match {
+        case Decoded.Message(v) =>
+          assertEquals(new String(reader.compileDescriptor().encodeJson(v), StandardCharsets.UTF_8), """{"id":"A1","note":null,"qty":2,"priority":3,"tags":null}""")
+        case other => fail(s"not read: $other")
+      }
+    assertEquals(registry.resolves, 1)
   }
 
   test("a descriptor of another hash is not trusted, from a caller or from a registry") {

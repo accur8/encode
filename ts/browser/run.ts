@@ -18,7 +18,11 @@ import { chromium, firefox, webkit, type BrowserType } from "playwright-core";
 const ts = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const vectors = join(ts, "..", "vectors");
 const testFiles = readdirSync(join(ts, "dist", "test")).filter((f) => f.endsWith(".test.js")).sort();
-const vectorFiles = readdirSync(vectors).filter((f) => f.endsWith(".json")).sort();
+// The vector files, and the transcoding vectors of vectors/resolve/, as paths under vectors/.
+const vectorFiles = [
+  ...readdirSync(vectors).filter((f) => f.endsWith(".json")),
+  ...readdirSync(join(vectors, "resolve")).filter((f) => f.endsWith(".json")).map((f) => "resolve/" + f),
+].sort();
 
 const shims: Record<string, string> = {
   "/node/test.js": 'export { test } from "/dist/browser/node.js";',

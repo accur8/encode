@@ -98,11 +98,17 @@ test("a hash nothing resolves is refused naming the hash, or passed undecoded by
   assert.ok(down instanceof UnknownSchemaError && down.message.includes("the registry is down"), String(down));
 });
 
-test("a resolved schema that is not the codec's is refused until this library transcodes", async () => {
+test("a message under another schema is read by the writer's resolved schema, transcoded; the schema is resolved once", async () => {
   const registry = new FakeRegistry();
   registry.kept.set(writer.schema, writerDescriptor);
-  const e = await refusal(() => new MarshalContext({ resolver: registry }).decodeFrom(reader, writer.schema, order));
-  assert.ok(e instanceof EncodeError && e.message.includes("does not yet read a message written under another schema"), String(e));
+  const m = new MarshalContext({ resolver: registry });
+  const readerSchema = reader.compileDescriptor();
+  for (let i = 0; i < 2; i++) {
+    const read = await m.decodeFrom(reader, writer.schema, order);
+    assert.ok("message" in read);
+    assert.equal(readerSchema.encodeJson(read.message as never), `{"id":"A1","note":null,"qty":2,"priority":3,"tags":null}`);
+  }
+  assert.equal(registry.resolves, 1);
 });
 
 test("a descriptor of another hash is not trusted, from a caller or from a registry", async () => {

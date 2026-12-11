@@ -162,6 +162,64 @@ object Schema {
     s
   }
 
+  /** Writes a node's canonical text. open: the records and enums being written, innermost first. */
+  private[encode] def writeText(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit = n.kind match {
+    case Node.Prim => b.append(n.name.toLowerCase(java.util.Locale.ROOT))
+    case Node.List =>
+      b.append('[')
+      writeText(b, n.elem, open)
+      b.append(']')
+    case Node.Map =>
+      b.append("map[")
+      writeText(b, n.key, open)
+      b.append(',')
+      writeText(b, n.elem, open)
+      b.append(']')
+    case Node.Nullable =>
+      writeText(b, n.elem, open)
+      b.append("|null")
+    case Node.Union =>
+      for (i <- n.members.indices) {
+        if (i > 0) b.append('|')
+        val m = n.members(i)
+        // A type over Str is a member by the type's own name.
+        if (m.kind != Node.Prim || !n.memberNames(i).equalsIgnoreCase(Type.word(m.prim))) b.append(n.memberNames(i).toLowerCase(java.util.Locale.ROOT)).append('=')
+        writeText(b, m, open)
+      }
+      if (n.nullable) b.append("|null")
+    case _ =>
+      val at = open.indexWhere(_ eq n)
+      if (at >= 0) b.append('^').append(at)
+      else if (n.kind == Node.Record) {
+        b.append("record{")
+        writeFields(b, n, n :: open)
+        b.append('}')
+      } else {
+        b.append("enum{")
+        for (i <- n.caseNames.indices) {
+          if (i > 0) b.append(',')
+          b.append(n.caseNames(i).toLowerCase(java.util.Locale.ROOT))
+          if (n.caseRecords(i) != null) {
+            b.append('(')
+            // A case's fields are not a record of their own in the text: ^n counts the enum.
+            writeFields(b, n.caseRecords(i), n :: open)
+            b.append(')')
+          }
+        }
+        b.append('}')
+      }
+  }
+
+  private def writeFields(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit =
+    for (at <- n.wire.indices) {
+      val f = n.fields(n.wire(at))
+      if (at > 0) b.append(',')
+      b.append(f.lower)
+      if (f.hasDefault) b.append('?')
+      b.append(':')
+      writeText(b, f.tpe, open)
+    }
+
   private final class Compiler(d: Descriptor) {
     private val declared = mutable.Map.empty[String, Declared]
     private val nodes = mutable.Map.empty[String, Node]
@@ -326,62 +384,5 @@ object Schema {
       n.fieldList = fields.map(_.name).mkString(", ")
     }
 
-    /** Writes a node's canonical text. open: the records and enums being written, innermost first. */
-    private def writeText(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit = n.kind match {
-      case Node.Prim => b.append(n.name.toLowerCase(java.util.Locale.ROOT))
-      case Node.List =>
-        b.append('[')
-        writeText(b, n.elem, open)
-        b.append(']')
-      case Node.Map =>
-        b.append("map[")
-        writeText(b, n.key, open)
-        b.append(',')
-        writeText(b, n.elem, open)
-        b.append(']')
-      case Node.Nullable =>
-        writeText(b, n.elem, open)
-        b.append("|null")
-      case Node.Union =>
-        for (i <- n.members.indices) {
-          if (i > 0) b.append('|')
-          val m = n.members(i)
-          // A type over Str is a member by the type's own name.
-          if (m.kind != Node.Prim || !n.memberNames(i).equalsIgnoreCase(Type.word(m.prim))) b.append(n.memberNames(i).toLowerCase(java.util.Locale.ROOT)).append('=')
-          writeText(b, m, open)
-        }
-        if (n.nullable) b.append("|null")
-      case _ =>
-        val at = open.indexWhere(_ eq n)
-        if (at >= 0) b.append('^').append(at)
-        else if (n.kind == Node.Record) {
-          b.append("record{")
-          writeFields(b, n, n :: open)
-          b.append('}')
-        } else {
-          b.append("enum{")
-          for (i <- n.caseNames.indices) {
-            if (i > 0) b.append(',')
-            b.append(n.caseNames(i).toLowerCase(java.util.Locale.ROOT))
-            if (n.caseRecords(i) != null) {
-              b.append('(')
-              // A case's fields are not a record of their own in the text: ^n counts the enum.
-              writeFields(b, n.caseRecords(i), n :: open)
-              b.append(')')
-            }
-          }
-          b.append('}')
-        }
-    }
-
-    private def writeFields(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit =
-      for (at <- n.wire.indices) {
-        val f = n.fields(n.wire(at))
-        if (at > 0) b.append(',')
-        b.append(f.lower)
-        if (f.hasDefault) b.append('?')
-        b.append(':')
-        writeText(b, f.tpe, open)
-      }
   }
 }
