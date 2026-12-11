@@ -200,6 +200,13 @@ export class Writer {
     }
   }
 
+  /** @internal Bytes already in the msgpack form, as they are: a transcoder's copy. */
+  raw(v: Uint8Array): void {
+    this.room(v.length);
+    this.a.set(v, this.n);
+    this.n += v.length;
+  }
+
   /** Opens an array of n values: a list of n elements, or a record of n fields. */
   arrayLen(n: number): void {
     this.opening(n, 0x90, 0xdc);
@@ -240,9 +247,11 @@ export class Writer {
 /** Reader reads the values of one message in the order the message's schema has them. */
 export class Reader {
   private readonly view: DataView;
-  private i = 0;
+  /** @internal Where the next value starts: a transcoder reads and copies by position (transcode.ts). */
+  i = 0;
 
-  constructor(private readonly b: Uint8Array) {
+  /** @internal b: the message. */
+  constructor(readonly b: Uint8Array) {
     this.view = new DataView(b.buffer, b.byteOffset, b.byteLength);
   }
 
@@ -439,6 +448,24 @@ export class Reader {
       throw e instanceof EncodeError ? e.at(name) : e;
     }
     if (n !== fields) throw new EncodeError(`${name}: the record on the wire has ${n} fields and ${name} has ${fields}`);
+  }
+
+  /** Reads past one value of any type the msgpack form has. */
+  skip(): void {
+    const c = this.b[this.i];
+    if (c === undefined) throw this.not("a value");
+    if (c < 0x80 || c >= 0xe0 || c === 0xc0 || c === 0xc2 || c === 0xc3) this.i++;
+    else if (c >= 0xcc && c <= 0xd3) this.bigInt();
+    else if ((c & 0xe0) === 0xa0 || (c >= 0xd9 && c <= 0xdb)) this.str();
+    else if (c >= 0xc4 && c <= 0xc6) {
+      const n = this.lengthOf(1 << (c - 0xc4), "bytes");
+      if (this.b.length - this.i < n) throw new EncodeError(`the message ends inside ${n} bytes at byte ${this.i}`);
+      this.i += n;
+    } else if ((c & 0xf0) === 0x90 || c === 0xdc || c === 0xdd) {
+      for (let n = this.arrayLen(); n > 0; n--) this.skip();
+    } else if ((c & 0xf0) === 0x80 || c === 0xde || c === 0xdf) {
+      for (let n = this.mapLen() * 2; n > 0; n--) this.skip();
+    } else throw this.not("a value");
   }
 
   /** An error when bytes follow the message. */

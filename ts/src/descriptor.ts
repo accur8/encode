@@ -106,7 +106,7 @@ export interface NodeField {
   default: Value;
 }
 
-function node(kind: Kind, name: string): Node {
+export function node(kind: Kind, name: string): Node {
   return { kind, name, fields: [], wire: [], byLower: new Map(), fieldList: "", caseNames: [], caseRecords: [], anyFields: false, members: [], memberNames: [], nullable: false };
 }
 
@@ -119,7 +119,8 @@ export class Schema {
   readonly hashHex: string;
 
   /** canonicalText: the type's canonical text (spec/README.md, section 2). */
-  constructor(private readonly root: Node, readonly canonicalText: string) {
+  /** @internal root: the compiled type, which a transcoder plans by. */
+  constructor(readonly root: Node, readonly canonicalText: string) {
     this.hashHex = sha256Hex(utf8.encode(canonicalText));
   }
 
@@ -341,7 +342,7 @@ function compareNames(x: string, y: string): number {
 }
 
 /** A node's canonical text. open: the records and enums being written, innermost first. */
-function canonicalText(n: Node, open: Node[]): string {
+export function canonicalText(n: Node, open: Node[]): string {
   switch (n.kind) {
     case Kind.Prim:
       return n.name.toLowerCase();

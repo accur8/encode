@@ -313,9 +313,9 @@ the carrier's JSON form is not made this way: such a type is the library's own, 
 ## 10. A message written under another schema
 
 A reader that holds the writer's descriptor and its own *transcodes* a msgpack message: rewrites the message
-into the msgpack form of the reader's schema, which the reader then reads as usual. The Go library does this
-(`NewTranscoder`, `Transcode`); the Scala and the TypeScript libraries do not yet. The vectors are
-`vectors/resolve/`.
+into the msgpack form of the reader's schema, which the reader then reads as usual. Every library does this: Go
+`NewTranscoder` and `Transcode`, Scala `Transcoder(writer, reader).transcode`, TypeScript
+`new Transcoder(writer, reader).transcode`. The vectors are `vectors/resolve/`, and every library runs them.
 
 A transcoder compares the two schemas once, and refuses a pair it cannot rewrite with an error that names the type
 and the field. Two schemas of one hash are not compared: the message is read as it is.
@@ -399,6 +399,3 @@ its thread (a virtual thread). TypeScript cannot block, and its resolver's opera
 | the resolver | `encode.Resolver` | `a8.encode.Resolver` | `Resolver` |
 | before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `await m.writing(codec)` |
 | a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
-
-The Scala and the TypeScript libraries do not transcode yet (section 10), so their `decodeFrom` reads a message
-under the codec's own hash and refuses any other: FEATURE-20261211-scala-typescript-libraries-transcode.

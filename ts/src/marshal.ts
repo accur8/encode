@@ -4,6 +4,7 @@
 import { Codec, compileDescriptorJson } from "./codec.js";
 import { Schema } from "./descriptor.js";
 import { EncodeError } from "./prims.js";
+import { Transcoder } from "./transcode.js";
 
 /** Where a program's schemas are kept by schema hash beyond the program: a schema registry. An app gives one to the
  * MarshalContext; what is behind it (a table, an endpoint, a file) is the app's. A rejected promise is a failure.
@@ -79,6 +80,7 @@ export class MarshalContext {
   private readonly schemas = new Map<string, Schema>(); // the program's own and those resolved, for the life of the process
   private readonly sent = new Map<string, Schema>(); // from descriptors callers sent, at most MAX_SENT_SCHEMAS
   private readonly registered = new Map<string, Registration>();
+  private readonly transcoders = new Map<string, Transcoder>();
 
   constructor(config: MarshalConfig = {}) {
     this.config = config;
@@ -176,19 +178,48 @@ export class MarshalContext {
     if (failure !== undefined) throw new EncodeError(`${codec.name}: the schema ${codec.schema} is not registered: ${failure}`);
   }
 
+  /** The transcoder from the writer's schema to the reader's, made once per pair. */
+  transcoder(writer: Schema, reader: Schema): Transcoder {
+    const key = writer.hashHex + reader.hashHex;
+    let t = this.transcoders.get(key);
+    if (t === undefined) {
+      t = new Transcoder(writer, reader);
+      if (this.transcoders.size < MAX_SENT_SCHEMAS) this.transcoders.set(key, t);
+    }
+    return t;
+  }
+
   /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
-   * message. A writer's hash nothing resolves is refused with an UnknownSchemaError, or with unknown "pass" answered
-   * undecoded. This library does not transcode yet (spec section 10), so a writer's schema that is resolved and is
-   * not the codec's is refused: FEATURE-20261211-scala-typescript-libraries-transcode.
+   * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the
+   * context looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
+   * UnknownSchemaError, or with unknown "pass" answered undecoded.
    */
   async decodeFrom<T>(codec: Codec<T>, writer: string, bytes: Uint8Array): Promise<Decoded<T>> {
     if (writer === codec.schema) return { message: codec.decode(bytes) };
-    const found = await this.find(writer);
-    if (found.schema !== undefined) {
-      throw new EncodeError(`${codec.name}: written under the schema ${writer}, and this library does not yet read a message written under another schema`);
+    let reader: Schema;
+    try {
+      reader = this.own(codec);
+    } catch (e) {
+      throw new EncodeError(`${codec.name}: written under the schema ${writer}, and this program cannot read another schema: ${errorText(e)}`);
     }
-    if (this.config.unknown === "pass") return { undecoded: { hash: writer, bytes } };
-    throw new UnknownSchemaError(codec.name, writer, found.failure);
+    const found = await this.find(writer);
+    if (found.schema === undefined) {
+      if (this.config.unknown === "pass") return { undecoded: { hash: writer, bytes } };
+      throw new UnknownSchemaError(codec.name, writer, found.failure);
+    }
+    let t: Transcoder;
+    try {
+      t = this.transcoder(found.schema, reader);
+    } catch (e) {
+      throw new EncodeError(`${codec.name}: written under the schema ${writer}, which this program cannot read: ${errorText(e)}`);
+    }
+    let body: Uint8Array;
+    try {
+      body = t.transcode(bytes);
+    } catch (e) {
+      throw e instanceof EncodeError ? e.at(codec.name) : e;
+    }
+    return { message: codec.decode(body) };
   }
 
   /** p, or a rejection when p takes longer than the context's timeout. */

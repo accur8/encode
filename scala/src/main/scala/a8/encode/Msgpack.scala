@@ -99,8 +99,9 @@ object Writer {
 }
 
 /** Reader reads the values of one message in the order the message's schema has them. */
-final class Reader(b: Array[Byte]) {
-  private var i = 0
+final class Reader(private[encode] val b: Array[Byte]) {
+  // where the next value starts: a transcoder reads and copies by position (Transcoder)
+  private[encode] var i = 0
 
   /** What the next value on the wire is, for an error to say. */
   private def kindName: String = {
@@ -246,6 +247,26 @@ final class Reader(b: Array[Byte]) {
   def record(fields: Int, name: String): Unit = {
     val n = try arrayLen() catch { case e: EncodeException => throw e.at(name) }
     if (n != fields) throw new EncodeException(s"$name: the record on the wire has $n fields and $name has $fields")
+  }
+
+  /** Reads past one value of any type the msgpack form has. */
+  def skip(): Unit = {
+    if (i >= b.length) throw not("a value")
+    val c = b(i) & 0xff
+    if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i += 1
+    else if (c >= 0xcc && c <= 0xd3) int()
+    else if ((c & 0xe0) == 0xa0 || (c >= 0xd9 && c <= 0xdb)) str()
+    else if (c >= 0xc4 && c <= 0xc6) {
+      val n = length(1 << (c - 0xc4), "bytes")
+      if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
+      i += n
+    } else if ((c & 0xf0) == 0x90 || c == 0xdc || c == 0xdd) {
+      var n = arrayLen()
+      while (n > 0) { skip(); n -= 1 }
+    } else if ((c & 0xf0) == 0x80 || c == 0xde || c == 0xdf) {
+      var n = mapLen() * 2
+      while (n > 0) { skip(); n -= 1 }
+    } else throw not("a value")
   }
 
   /** An error when bytes follow the message. */
