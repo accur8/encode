@@ -34,12 +34,14 @@ enum UnknownSchema {
   * resolver: the app's schema registry; None: a schema is only what the program holds and what a caller sends.
   * waitForRegister: the first write of a message under a schema waits until the registry confirms the schema,
   * and fails when the registry cannot; otherwise the schema is registered in the background and the write goes
-  * on, and a registration that fails is tried again at the next write. timeout: how long one call to the resolver
+  * on. A registration that fails is tried again at the first write retryAfter or more later, so a registry that is
+  * down, or an environment with none, is not asked again at every write. timeout: how long one call to the resolver
   * may take. unknown: what reading does with a writer's hash nothing resolves.
   */
 final case class MarshalConfig(
     resolver: Option[Resolver] = None,
     waitForRegister: Boolean = false,
+    retryAfter: java.time.Duration = java.time.Duration.ofMinutes(1),
     timeout: java.time.Duration = java.time.Duration.ofSeconds(5),
     unknown: UnknownSchema = UnknownSchema.Refuse)
 
@@ -140,16 +142,20 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     val c = config
     c.resolver.filter(_ => codec.descriptor.nonEmpty).foreach { resolver =>
       val mine = new MarshalContext.Registration
-      val r = registered.putIfAbsent(codec.schema, mine) match {
-        case null =>
+      val existing = registered.get(codec.schema)
+      // a registration that failed retryAfter or more ago is replaced by a new one
+      val stale = existing != null && existing.failedAt.get.exists(at => System.nanoTime() - at >= c.retryAfter.toNanos)
+      val won =
+        if (existing == null) registered.putIfAbsent(codec.schema, mine) == null
+        else stale && registered.replace(codec.schema, existing, mine)
+      val r =
+        if (won) {
           try own(codec)
-          catch { case e: Throwable => finish(codec.schema, mine, Some(e.getMessage)); throw e }
-          val run: Runnable = () =>
-            finish(codec.schema, mine, MarshalContext.within(c.timeout)(resolver.register(Seq(codec.descriptorBytes))).left.toOption)
+          catch { case e: Throwable => finish(mine, Some(e.getMessage)); throw e }
+          val run: Runnable = () => finish(mine, MarshalContext.within(c.timeout)(resolver.register(Seq(codec.descriptorBytes))).left.toOption)
           if (c.waitForRegister) run.run() else Thread.ofVirtual().start(run)
           mine
-        case existing => existing
-      }
+        } else registered.get(codec.schema)
       if (c.waitForRegister) {
         r.done.await()
         r.failure.get.foreach(f => throw new EncodeException(s"${codec.name}: the schema ${codec.schema} is not registered: $f"))
@@ -157,10 +163,12 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     }
   }
 
-  /** Records a registration's outcome; a failed one is forgotten, so the next write tries again. */
-  private def finish(hash: String, r: MarshalContext.Registration, failure: Option[String]): Unit = {
+  /** Records a registration's outcome. A failed one is kept with the time it failed, so a write retryAfter or more
+    * later tries again and the writes before that do not.
+    */
+  private def finish(r: MarshalContext.Registration, failure: Option[String]): Unit = {
     r.failure.set(failure)
-    if (failure.isDefined) registered.remove(hash, r)
+    if (failure.isDefined) r.failedAt.set(Some(System.nanoTime()))
     r.done.countDown()
   }
 
@@ -195,6 +203,7 @@ object MarshalContext {
   private final class Registration {
     val done = new CountDownLatch(1)
     val failure = new AtomicReference[Option[String]](None)
+    val failedAt = new AtomicReference[Option[Long]](None) // System.nanoTime() when the registry failed
   }
 
   /** f run on a virtual thread, and Left when f throws or takes longer than `timeout` (the thread is then

@@ -24,10 +24,14 @@ export interface MarshalConfig {
   /** The app's schema registry; absent: a schema is only what the program holds and what a caller sends. */
   resolver?: Resolver;
   /** The first write of a message under a schema waits until the registry confirms the schema, and fails when the
-   * registry cannot. Otherwise the schema is registered in the background and the write goes on, and a registration
-   * that fails is tried again at the next write.
+   * registry cannot. Otherwise the schema is registered in the background and the write goes on. A registration that
+   * fails is tried again at the first write retryAfterMillis or more later.
    */
   waitForRegister?: boolean;
+  /** How long after a failed registration the next is tried, in milliseconds; DEFAULT_REGISTER_RETRY_MILLIS when
+   * absent. A registry that is down, or an environment with none, is not asked again at every write.
+   */
+  retryAfterMillis?: number;
   /** How long one call to the resolver may take, in milliseconds; DEFAULT_REGISTRY_TIMEOUT_MILLIS when absent. */
   timeoutMillis?: number;
   /** What reading does with a writer's hash nothing resolves: "refuse" (the default) refuses the message with an
@@ -38,6 +42,8 @@ export interface MarshalConfig {
 }
 
 export const DEFAULT_REGISTRY_TIMEOUT_MILLIS = 5000;
+
+export const DEFAULT_REGISTER_RETRY_MILLIS = 60_000;
 
 /** Bounds the schemas a process keeps from descriptors that callers send with their calls, which are untrusted input.
  * Past it a sent descriptor is compiled for the call and not kept.
@@ -59,6 +65,7 @@ export class UnknownSchemaError extends Error {
 
 interface Registration {
   done: Promise<string | undefined>; // the failure, or undefined once the registry has confirmed
+  failedAt?: number; // Date.now() when the registry failed
 }
 
 /** What a process knows of schemas: its own, those it resolved and those callers sent, each compiled once, and which
@@ -147,13 +154,16 @@ export class MarshalContext {
     const resolver = config.resolver;
     if (resolver === undefined || codec.descriptor === "") return;
     let r = this.registered.get(codec.schema);
+    if (r?.failedAt !== undefined && Date.now() - r.failedAt >= (config.retryAfterMillis ?? DEFAULT_REGISTER_RETRY_MILLIS)) {
+      r = undefined; // failed long enough ago: try again
+    }
     if (r === undefined) {
       this.own(codec);
       const mine: Registration = {
         done: this.within(resolver.register([codec.descriptorBytes()])).then(
           () => undefined,
           (e: unknown) => {
-            if (this.registered.get(codec.schema) === mine) this.registered.delete(codec.schema);
+            mine.failedAt = Date.now();
             return errorText(e);
           },
         ),

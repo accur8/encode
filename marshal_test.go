@@ -232,8 +232,8 @@ func TestMarshalSentBeforeRegistry(t *testing.T) {
 	}
 }
 
-// In the background, a write does not wait for the registry, and a failed registration is tried again at the
-// next write. Waiting, a write fails when the registry does.
+// In the background, a write does not wait for the registry, and a failed registration is tried again at a write
+// RetryAfter or more later, not before. Waiting, a write fails when the registry does.
 func TestMarshalRegisterInTheBackground(t *testing.T) {
 	ctx := context.Background()
 	writer := valueCodec(t, orderWriterDescriptor)
@@ -247,7 +247,7 @@ func TestMarshalRegisterInTheBackground(t *testing.T) {
 	waitFor(t, func() bool { _, r := registry.counts(); return r == 1 })
 
 	failing := &fakeRegistry{kept: map[string][]byte{}, fail: errors.New("refused")}
-	m = NewMarshalContext(MarshalConfig{Resolver: failing})
+	m = NewMarshalContext(MarshalConfig{Resolver: failing, RetryAfter: 50 * time.Millisecond})
 	if err := Writing(ctx, m, writer); err != nil {
 		t.Fatal(err)
 	}
@@ -255,8 +255,18 @@ func TestMarshalRegisterInTheBackground(t *testing.T) {
 	waitFor(t, func() bool {
 		m.mu.Lock()
 		defer m.mu.Unlock()
-		return m.registered[writer.Schema] == nil
+		return !m.registered[writer.Schema].failedAt.IsZero()
 	})
+	// Writes soon after the failure do not ask the registry again.
+	for range 5 {
+		if err := Writing(ctx, m, writer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, r := failing.counts(); r != 1 {
+		t.Fatalf("asked the registry %d times within RetryAfter of a failure", r)
+	}
+	time.Sleep(60 * time.Millisecond)
 	if err := Writing(ctx, m, writer); err != nil {
 		t.Fatal(err)
 	}

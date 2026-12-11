@@ -34,6 +34,10 @@ const (
 // DefaultRegistryTimeout is how long one call to a Resolver may take when MarshalConfig.Timeout is not set.
 const DefaultRegistryTimeout = 5 * time.Second
 
+// DefaultRegisterRetry is how long after a failed registration the next is tried when MarshalConfig.RetryAfter is
+// not set.
+const DefaultRegisterRetry = time.Minute
+
 // MarshalConfig is an app's choice of how its MarshalContext behaves.
 type MarshalConfig struct {
 	// Resolver is the app's schema registry; nil for none: a schema is then only what the program holds and what
@@ -41,8 +45,11 @@ type MarshalConfig struct {
 	Resolver Resolver
 	// WaitForRegister: the first write of a message under a schema waits until the registry confirms the
 	// schema, and fails when the registry cannot. Otherwise the schema is registered in the background and the
-	// write goes on; a registration that fails is tried again at the next write.
+	// write goes on. A registration that fails is tried again at the first write RetryAfter or more later.
 	WaitForRegister bool
+	// RetryAfter is how long after a failed registration the next is tried; 0 is DefaultRegisterRetry. A registry
+	// that is down, or an environment with none, is not asked again at every write.
+	RetryAfter time.Duration
 	// Timeout bounds each call to the Resolver; 0 is DefaultRegistryTimeout.
 	Timeout time.Duration
 	// Unknown is what reading does with a writer's hash nothing resolves.
@@ -66,8 +73,9 @@ type MarshalContext struct {
 }
 
 type registration struct {
-	done chan struct{} // closed when the registry has answered
-	err  error
+	done     chan struct{} // closed when the registry has answered
+	err      error
+	failedAt time.Time // when the registry failed; zero while waiting and once confirmed. Guarded by mu.
 }
 
 // NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal.
@@ -218,6 +226,9 @@ func (m *MarshalContext) writing(ctx context.Context, name, hash, descriptor str
 	m.mu.Lock()
 	config := m.config
 	r := m.registered[hash]
+	if r != nil && !r.failedAt.IsZero() && time.Since(r.failedAt) >= retryAfter(config) {
+		r = nil // failed long enough ago: try again
+	}
 	if r == nil && config.Resolver != nil && descriptor != "" {
 		r = &registration{done: make(chan struct{})}
 		m.registered[hash] = r
@@ -255,17 +266,23 @@ func (m *MarshalContext) register(ctx context.Context, resolver Resolver, hash, 
 	m.finish(hash, r, resolver.Register(ctx, [][]byte{[]byte(descriptor)}))
 }
 
-// finish records a registration's outcome; a failed one is forgotten, so the next write tries again.
+// finish records a registration's outcome. A failed one is kept with the time it failed, so a write RetryAfter or
+// more later tries again and the writes before that do not.
 func (m *MarshalContext) finish(hash string, r *registration, err error) {
 	r.err = err
 	if err != nil {
 		m.mu.Lock()
-		if m.registered[hash] == r {
-			delete(m.registered, hash)
-		}
+		r.failedAt = time.Now()
 		m.mu.Unlock()
 	}
 	close(r.done)
+}
+
+func retryAfter(c MarshalConfig) time.Duration {
+	if c.RetryAfter > 0 {
+		return c.RetryAfter
+	}
+	return DefaultRegisterRetry
 }
 
 // Undecoded is a message whose writer's schema nothing resolved, as written: PassUnknownSchema.

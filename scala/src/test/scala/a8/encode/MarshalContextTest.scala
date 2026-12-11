@@ -115,7 +115,7 @@ class MarshalContextTest extends munit.FunSuite {
     assertEquals(registry.resolves, 0)
   }
 
-  test("in the background a write does not wait, and a failed registration is tried again; waiting, a write fails with the registry") {
+  test("in the background a write does not wait, and a failed registration is tried again after retryAfter, not before; waiting, a write fails with the registry") {
     val hold = new CountDownLatch(1)
     val held = new FakeRegistry(hold = Some(hold))
     new MarshalContext(MarshalConfig(resolver = Some(held))).writing(writer)
@@ -123,11 +123,16 @@ class MarshalContextTest extends munit.FunSuite {
     waitFor(held.registers == 1)
 
     val failing = new FakeRegistry(failure = Some("refused"))
-    val m = new MarshalContext(MarshalConfig(resolver = Some(failing)))
+    val m = new MarshalContext(MarshalConfig(resolver = Some(failing), retryAfter = java.time.Duration.ofMillis(50)))
     m.writing(writer)
     waitFor(failing.registers == 1)
-    // the failed registration is forgotten once finished; a later write tries again
-    waitFor { m.writing(writer); failing.registers >= 2 }
+    Thread.sleep(5)
+    // writes soon after the failure do not ask the registry again
+    (1 to 5).foreach(_ => m.writing(writer))
+    assertEquals(failing.registers, 1)
+    Thread.sleep(60)
+    m.writing(writer)
+    waitFor(failing.registers == 2)
 
     val e = intercept[EncodeException](new MarshalContext(MarshalConfig(resolver = Some(failing), waitForRegister = true)).writing(writer))
     assert(e.getMessage.contains("refused"), e.getMessage)
