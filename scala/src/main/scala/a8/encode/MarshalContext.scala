@@ -1,0 +1,214 @@
+package a8.encode
+
+import java.util.concurrent.{ConcurrentHashMap, CountDownLatch}
+import java.util.concurrent.atomic.AtomicReference
+
+/** Where a program's schemas are kept by schema hash beyond the program: a schema registry (spec/README.md,
+  * section 11). An app gives one to the MarshalContext; what is behind it (a table, an endpoint, a file) is the
+  * app's. Both operations block, as a call does on a virtual thread, and answer Left with the failure. The library
+  * checks every descriptor a Resolver answers against the hash it was asked for, so a Resolver needs no trust.
+  */
+trait Resolver {
+
+  /** The descriptor, in the JSON form, of each hash the registry holds, keyed by the hash in hex. A hash the
+    * registry does not hold is left out: unknown is an answer. Left: the registry could not answer.
+    */
+  def resolve(hashes: Seq[String]): Either[String, Map[String, Array[Byte]]]
+
+  /** Keeps descriptors in the JSON form. The registry computes each one's hash itself. */
+  def register(descriptors: Seq[Array[Byte]]): Either[String, Unit]
+}
+
+/** What reading a message does when nothing resolves the hash it was written under. */
+enum UnknownSchema {
+
+  /** Refuse the message with an UnknownSchemaException, which names the hash. The default. */
+  case Refuse
+
+  /** Answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads. */
+  case Pass
+}
+
+/** An app's choice of how its MarshalContext behaves.
+  *
+  * resolver: the app's schema registry; None: a schema is only what the program holds and what a caller sends.
+  * waitForRegister: the first write of a message under a schema waits until the registry confirms the schema,
+  * and fails when the registry cannot; otherwise the schema is registered in the background and the write goes
+  * on, and a registration that fails is tried again at the next write. timeout: how long one call to the resolver
+  * may take. unknown: what reading does with a writer's hash nothing resolves.
+  */
+final case class MarshalConfig(
+    resolver: Option[Resolver] = None,
+    waitForRegister: Boolean = false,
+    timeout: java.time.Duration = java.time.Duration.ofSeconds(5),
+    unknown: UnknownSchema = UnknownSchema.Refuse)
+
+/** A message read by MarshalContext.decodeFrom: the message, or with UnknownSchema.Pass the bytes undecoded. */
+enum Decoded[+T] {
+  case Message(value: T)
+
+  /** A message whose writer's schema nothing resolved, as written: hash in hex, bytes in msgpack. */
+  case Undecoded(hash: String, bytes: Array[Byte])
+}
+
+/** A message written under a schema hash nothing resolved: UnknownSchema.Refuse. resolverFailure: the resolver's
+  * failure, when it failed rather than answered unknown.
+  */
+final class UnknownSchemaException(val messageName: String, val hash: String, val resolverFailure: Option[String])
+    extends RuntimeException(
+      s"$messageName: written under the schema $hash, which neither this program nor the schema registry holds" +
+        resolverFailure.fold("")(f => s" ($f)"),
+      null,
+      false,
+      false)
+
+/** What a process knows of schemas: its own, those it resolved and those callers sent, each compiled once, and
+  * which of its own it has registered. One per process, shared: MarshalContext.shared. Safe for use by many
+  * threads.
+  */
+final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
+
+  @volatile private var config: MarshalConfig = initial
+  // the program's own and those the resolver answered, for the life of the process
+  private val schemas = new ConcurrentHashMap[String, Schema]()
+  // from descriptors callers sent, at most MarshalContext.maxSentSchemas
+  private val sent = new ConcurrentHashMap[String, Schema]()
+  private val registered = new ConcurrentHashMap[String, MarshalContext.Registration]()
+
+  /** Sets the context's configuration. What the context holds is kept: a schema does not change. */
+  def configure(c: MarshalConfig): Unit = config = c
+
+  def currentConfig: MarshalConfig = config
+
+  /** The schema of a codec the program holds, compiled from the codec's descriptor once. */
+  def own[T](codec: Codec[T]): Schema = {
+    val s = schemas.get(codec.schema)
+    if (s != null) s
+    else {
+      val compiled =
+        try codec.compileDescriptor()
+        catch { case e: EncodeException if codec.descriptor.nonEmpty => throw e.at(codec.name) }
+      schemas.put(codec.schema, compiled)
+      compiled
+    }
+  }
+
+  /** The schema of `hash` (64 hex digits), looked for in this order: what the context holds (the program's own
+    * schemas and those resolved before), `sentDescriptor` (a descriptor a caller sent with the call, refused unless
+    * it has that hash), then the resolver. None: none of them has it, or the resolver failed or passed its
+    * timeout; a server then asks the caller for its descriptors.
+    */
+  def schema(hash: String, sentDescriptor: Array[Byte] = Array.emptyByteArray): Option[Schema] =
+    find(hash, sentDescriptor)._1
+
+  /** schema, and the resolver's failure when there was one. */
+  private def find(hash: String, sentDescriptor: Array[Byte]): (Option[Schema], Option[String]) = {
+    val held = Option(schemas.get(hash)).orElse(Option(sent.get(hash)))
+    if (held.isDefined) (held, None)
+    else if (sentDescriptor.nonEmpty) {
+      val s = Schema.compileDescriptorJson(sentDescriptor, hash)
+      if (sent.size < MarshalContext.maxSentSchemas) sent.put(hash, s)
+      (Some(s), None)
+    } else {
+      val c = config
+      c.resolver match {
+        case None => (None, None)
+        case Some(resolver) =>
+          MarshalContext.within(c.timeout)(resolver.resolve(Seq(hash))) match {
+            case Left(failure) => (None, Some(s"the schema registry: $failure"))
+            case Right(answered) =>
+              answered.get(hash) match {
+                case None => (None, None)
+                case Some(text) =>
+                  try {
+                    val s = Schema.compileDescriptorJson(text, hash)
+                    schemas.put(hash, s)
+                    (Some(s), None)
+                  } catch { case e: EncodeException => (None, Some(s"the schema registry's answer: ${e.getMessage}")) }
+              }
+          }
+      }
+    }
+  }
+
+  /** What a program does before the first write of a message under a codec's schema, and may do before every
+    * write: the schema is registered once per process (MarshalConfig.waitForRegister says whether the write waits
+    * for the registry, and so whether a registry's failure is thrown here). With no resolver, or a codec with no
+    * descriptor, there is nothing to register.
+    */
+  def writing[T](codec: Codec[T]): Unit = {
+    val c = config
+    c.resolver.filter(_ => codec.descriptor.nonEmpty).foreach { resolver =>
+      val mine = new MarshalContext.Registration
+      val r = registered.putIfAbsent(codec.schema, mine) match {
+        case null =>
+          try own(codec)
+          catch { case e: Throwable => finish(codec.schema, mine, Some(e.getMessage)); throw e }
+          val run: Runnable = () =>
+            finish(codec.schema, mine, MarshalContext.within(c.timeout)(resolver.register(Seq(codec.descriptorBytes))).left.toOption)
+          if (c.waitForRegister) run.run() else Thread.ofVirtual().start(run)
+          mine
+        case existing => existing
+      }
+      if (c.waitForRegister) {
+        r.done.await()
+        r.failure.get.foreach(f => throw new EncodeException(s"${codec.name}: the schema ${codec.schema} is not registered: $f"))
+      }
+    }
+  }
+
+  /** Records a registration's outcome; a failed one is forgotten, so the next write tries again. */
+  private def finish(hash: String, r: MarshalContext.Registration, failure: Option[String]): Unit = {
+    r.failure.set(failure)
+    if (failure.isDefined) registered.remove(hash, r)
+    r.done.countDown()
+  }
+
+  /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
+    * message. A writer's hash nothing resolves is refused with an UnknownSchemaException, or with
+    * UnknownSchema.Pass answered Undecoded. This library does not transcode yet (spec section 10), so a writer's
+    * schema that is resolved and is not the codec's is refused:
+    * FEATURE-20261211-scala-typescript-libraries-transcode.
+    */
+  def decodeFrom[T](codec: Codec[T], writer: String, bytes: Array[Byte]): Decoded[T] =
+    if (writer == codec.schema) Decoded.Message(codec.decode(bytes))
+    else
+      find(writer, Array.emptyByteArray) match {
+        case (Some(_), _) =>
+          throw new EncodeException(s"${codec.name}: written under the schema $writer, and this library does not yet read a message written under another schema")
+        case (None, failure) =>
+          if (config.unknown == UnknownSchema.Pass) Decoded.Undecoded(writer, bytes)
+          else throw new UnknownSchemaException(codec.name, writer, failure)
+      }
+}
+
+object MarshalContext {
+
+  /** Bounds the schemas a process keeps from descriptors that callers send with their calls, which are untrusted
+    * input. Past it a sent descriptor is compiled for the call and not kept.
+    */
+  val maxSentSchemas = 4096
+
+  /** The process's MarshalContext, shared by everything in the process that reads or writes messages. */
+  val shared: MarshalContext = new MarshalContext()
+
+  private final class Registration {
+    val done = new CountDownLatch(1)
+    val failure = new AtomicReference[Option[String]](None)
+  }
+
+  /** f run on a virtual thread, and Left when f throws or takes longer than `timeout` (the thread is then
+    * interrupted).
+    */
+  private def within[A](timeout: java.time.Duration)(f: => Either[String, A]): Either[String, A] = {
+    val result = new AtomicReference[Either[String, A]]()
+    val t = Thread.ofVirtual().start { () =>
+      result.set(try f catch { case e: Throwable => Left(String.valueOf(e.getMessage)) })
+    }
+    if (t.join(timeout)) result.get
+    else {
+      t.interrupt()
+      Left(s"did not answer within ${timeout.toMillis} ms")
+    }
+  }
+}

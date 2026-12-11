@@ -284,7 +284,7 @@ Not settled:
 
 1. (Settled: a union's members are numbered by name, section 2.)
 2. What rules an `Over` states (a range, a length, a scale), and whether the rules are in the descriptor.
-3. How one end hands the other a descriptor: with the first call, or asked for by hash.
+3. (Settled: how a reader comes to hold a writer's descriptor, section 11.)
 
 ## 9. A type of the program's own
 
@@ -341,4 +341,63 @@ widened (an `Int` read as a `Num`). A record or an enum the model renames is sti
 that holds it; a union's member is matched by the name of the member's type, so a member whose type is renamed
 is a member taken out and another put in.
 
-How a reader comes to hold the writer's descriptor (with a call, or asked for by hash) is section 8's point 3.
+How a reader comes to hold the writer's descriptor is section 11.
+
+## 11. The marshal context and the schema registry
+
+A program reads a message written under another schema only when it holds the writer's descriptor. A
+*schema registry* keeps descriptors by schema hash beyond any one program, so a reader finds the descriptor of a
+writer that is gone: a stored message, or a caller of another build. This section is the interface each library
+gives a program; what is behind a registry (a table, an endpoint, a file) is the program's.
+
+**The resolver** is what a program implements, with two operations:
+
+    resolve(hashes)       -> the descriptor, in the JSON form, of each hash the registry holds
+    register(descriptors) -> done
+
+A hash the registry does not hold is left out of resolve's answer: unknown is an answer, apart from a failure (the
+registry could not answer). register takes descriptors only: the registry computes each one's hash itself, so no
+writer can keep a descriptor under a hash the descriptor does not have.
+
+**The marshal context** is made once in a process and shared by everything in the process that reads or writes
+messages. The context holds the schemas the process knows, each compiled once, the transcoders between them, the
+resolver, and the configuration. A library checks every descriptor against the hash it is wanted for, whether a
+caller sent it or the resolver answered it, and refuses one that does not have that hash: neither needs trust.
+
+The context looks for the schema of a hash in this order:
+
+1. the schemas compiled into the program (a codec's descriptor);
+2. the schemas the context resolved or was sent before;
+3. the descriptor a caller sent with the call (section 5);
+4. the resolver.
+
+A schema the resolver answers is kept for the life of the process: the descriptor of a hash does not change. A
+descriptor a caller sends is untrusted input and is kept in a cache of bounded size. A resolver that fails, or
+passes the context's timeout, is the same as one that answers unknown, and its failure is named in any refusal
+that follows. A server that finds no schema of a caller's hash asks the caller for its descriptors, as it did
+before there was a registry.
+
+**Registering:** a program registers a schema the first time the program writes a message under the schema, once
+per hash per process. A registry's own messages are not registered or resolved through the registry: a program
+and the registry hold their codecs compiled in.
+
+**The configuration**, the program's choice:
+
+| Setting | What it says | Default |
+|---|---|---|
+| wait for register | the first write under a schema waits until the registry confirms the schema, and fails when the registry cannot; otherwise the schema is registered in the background, the write goes on, and a registration that fails is tried again at the next write | do not wait |
+| timeout | how long one call to the resolver may take | 5 seconds |
+| unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
+
+**Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala blocks
+its thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
+
+| | Go | Scala | TypeScript |
+|---|---|---|---|
+| the shared context | `encode.Marshal()` | `MarshalContext.shared` | `MarshalContext.shared` |
+| the resolver | `encode.Resolver` | `a8.encode.Resolver` | `Resolver` |
+| before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `await m.writing(codec)` |
+| a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
+
+The Scala and the TypeScript libraries do not transcode yet (section 10), so their `decodeFrom` reads a message
+under the codec's own hash and refuses any other: FEATURE-20261211-scala-typescript-libraries-transcode.
