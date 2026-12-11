@@ -1,0 +1,197 @@
+// The marshal context and the schema registry (../spec/README.md, section 11): what a process knows of schemas,
+// and where a program's schemas are kept by schema hash beyond the program.
+
+import { Codec, compileDescriptorJson } from "./codec.js";
+import { Schema } from "./descriptor.js";
+import { EncodeError } from "./prims.js";
+
+/** Where a program's schemas are kept by schema hash beyond the program: a schema registry. An app gives one to the
+ * MarshalContext; what is behind it (a table, an endpoint, a file) is the app's. A rejected promise is a failure.
+ * The library checks every descriptor a Resolver answers against the hash it was asked for, so a Resolver needs no
+ * trust.
+ */
+export interface Resolver {
+  /** The descriptor, in the JSON form, of each hash the registry holds, keyed by the hash in hex. A hash the registry
+   * does not hold is left out: unknown is an answer.
+   */
+  resolve(hashes: string[]): Promise<ReadonlyMap<string, string | Uint8Array>>;
+  /** Keeps descriptors in the JSON form. The registry computes each one's hash itself. */
+  register(descriptors: Uint8Array[]): Promise<void>;
+}
+
+/** An app's choice of how its MarshalContext behaves. */
+export interface MarshalConfig {
+  /** The app's schema registry; absent: a schema is only what the program holds and what a caller sends. */
+  resolver?: Resolver;
+  /** The first write of a message under a schema waits until the registry confirms the schema, and fails when the
+   * registry cannot. Otherwise the schema is registered in the background and the write goes on, and a registration
+   * that fails is tried again at the next write.
+   */
+  waitForRegister?: boolean;
+  /** How long one call to the resolver may take, in milliseconds; DEFAULT_REGISTRY_TIMEOUT_MILLIS when absent. */
+  timeoutMillis?: number;
+  /** What reading does with a writer's hash nothing resolves: "refuse" (the default) refuses the message with an
+   * UnknownSchemaError, which names the hash; "pass" answers the message's bytes and the hash undecoded, for a reader
+   * that stores or forwards what it reads.
+   */
+  unknown?: "refuse" | "pass";
+}
+
+export const DEFAULT_REGISTRY_TIMEOUT_MILLIS = 5000;
+
+/** Bounds the schemas a process keeps from descriptors that callers send with their calls, which are untrusted input.
+ * Past it a sent descriptor is compiled for the call and not kept.
+ */
+export const MAX_SENT_SCHEMAS = 4096;
+
+/** A message read by MarshalContext.decodeFrom: the message, or with unknown "pass" the bytes undecoded. */
+export type Decoded<T> = { message: T } | { undecoded: { hash: string; bytes: Uint8Array } };
+
+/** A message written under a schema hash nothing resolved, with unknown "refuse". resolverFailure: the resolver's
+ * failure, when it failed rather than answered unknown.
+ */
+export class UnknownSchemaError extends Error {
+  constructor(readonly messageName: string, readonly hash: string, readonly resolverFailure?: string) {
+    super(`${messageName}: written under the schema ${hash}, which neither this program nor the schema registry holds` + (resolverFailure === undefined ? "" : ` (${resolverFailure})`));
+    this.name = "UnknownSchemaError";
+  }
+}
+
+interface Registration {
+  done: Promise<string | undefined>; // the failure, or undefined once the registry has confirmed
+}
+
+/** What a process knows of schemas: its own, those it resolved and those callers sent, each compiled once, and which
+ * of its own it has registered. One per process, shared: MarshalContext.shared.
+ */
+export class MarshalContext {
+  /** The process's MarshalContext, shared by everything in the process that reads or writes messages. */
+  static readonly shared = new MarshalContext();
+
+  private config: MarshalConfig;
+  private readonly schemas = new Map<string, Schema>(); // the program's own and those resolved, for the life of the process
+  private readonly sent = new Map<string, Schema>(); // from descriptors callers sent, at most MAX_SENT_SCHEMAS
+  private readonly registered = new Map<string, Registration>();
+
+  constructor(config: MarshalConfig = {}) {
+    this.config = config;
+  }
+
+  /** Sets the context's configuration. What the context holds is kept: a schema does not change. */
+  configure(config: MarshalConfig): void {
+    this.config = config;
+  }
+
+  currentConfig(): MarshalConfig {
+    return this.config;
+  }
+
+  /** The schema of a codec the program holds, compiled from the codec's descriptor once. */
+  own<T>(codec: Codec<T>): Schema {
+    let s = this.schemas.get(codec.schema);
+    if (s === undefined) {
+      try {
+        s = codec.compileDescriptor();
+      } catch (e) {
+        if (e instanceof EncodeError && codec.descriptor !== "") throw new EncodeError(`${codec.name}: ${e.message}`);
+        throw e;
+      }
+      this.schemas.set(codec.schema, s);
+    }
+    return s;
+  }
+
+  /** The schema of `hash` (64 hex digits), looked for in this order: what the context holds (the program's own
+   * schemas and those resolved before), `sent` (a descriptor a caller sent with the call, refused unless it has that
+   * hash), then the resolver. undefined: none of them has it, or the resolver failed or passed its timeout; a server
+   * then asks the caller for its descriptors.
+   */
+  async schema(hash: string, sent?: string | Uint8Array): Promise<Schema | undefined> {
+    return (await this.find(hash, sent)).schema;
+  }
+
+  private async find(hash: string, sent?: string | Uint8Array): Promise<{ schema?: Schema; failure?: string }> {
+    const held = this.schemas.get(hash) ?? this.sent.get(hash);
+    if (held !== undefined) return { schema: held };
+    if (sent !== undefined && sent.length > 0) {
+      const s = compileDescriptorJson(sent, hash);
+      if (this.sent.size < MAX_SENT_SCHEMAS) this.sent.set(hash, s);
+      return { schema: s };
+    }
+    const resolver = this.config.resolver;
+    if (resolver === undefined) return {};
+    let answered: ReadonlyMap<string, string | Uint8Array>;
+    try {
+      answered = await this.within(resolver.resolve([hash]));
+    } catch (e) {
+      return { failure: `the schema registry: ${errorText(e)}` };
+    }
+    const text = answered.get(hash);
+    if (text === undefined) return {};
+    try {
+      const s = compileDescriptorJson(text, hash);
+      this.schemas.set(hash, s);
+      return { schema: s };
+    } catch (e) {
+      return { failure: `the schema registry's answer: ${errorText(e)}` };
+    }
+  }
+
+  /** What a program does before the first write of a message under a codec's schema, and may do before every write:
+   * the schema is registered once per process. With waitForRegister the promise settles when the registry has
+   * confirmed, and rejects when the registry cannot; otherwise it settles at once. With no resolver, or a codec with no
+   * descriptor, there is nothing to register.
+   */
+  async writing<T>(codec: Codec<T>): Promise<void> {
+    const config = this.config;
+    const resolver = config.resolver;
+    if (resolver === undefined || codec.descriptor === "") return;
+    let r = this.registered.get(codec.schema);
+    if (r === undefined) {
+      this.own(codec);
+      const mine: Registration = {
+        done: this.within(resolver.register([codec.descriptorBytes()])).then(
+          () => undefined,
+          (e: unknown) => {
+            if (this.registered.get(codec.schema) === mine) this.registered.delete(codec.schema);
+            return errorText(e);
+          },
+        ),
+      };
+      r = mine;
+      this.registered.set(codec.schema, r);
+    }
+    if (!config.waitForRegister) return;
+    const failure = await r.done;
+    if (failure !== undefined) throw new EncodeError(`${codec.name}: the schema ${codec.schema} is not registered: ${failure}`);
+  }
+
+  /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
+   * message. A writer's hash nothing resolves is refused with an UnknownSchemaError, or with unknown "pass" answered
+   * undecoded. This library does not transcode yet (spec section 10), so a writer's schema that is resolved and is
+   * not the codec's is refused: FEATURE-20261211-scala-typescript-libraries-transcode.
+   */
+  async decodeFrom<T>(codec: Codec<T>, writer: string, bytes: Uint8Array): Promise<Decoded<T>> {
+    if (writer === codec.schema) return { message: codec.decode(bytes) };
+    const found = await this.find(writer);
+    if (found.schema !== undefined) {
+      throw new EncodeError(`${codec.name}: written under the schema ${writer}, and this library does not yet read a message written under another schema`);
+    }
+    if (this.config.unknown === "pass") return { undecoded: { hash: writer, bytes } };
+    throw new UnknownSchemaError(codec.name, writer, found.failure);
+  }
+
+  /** p, or a rejection when p takes longer than the context's timeout. */
+  private within<A>(p: Promise<A>): Promise<A> {
+    const millis = this.config.timeoutMillis ?? DEFAULT_REGISTRY_TIMEOUT_MILLIS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`did not answer within ${millis} ms`)), millis);
+    });
+    return Promise.race([p, late]).finally(() => clearTimeout(timer));
+  }
+}
+
+function errorText(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}

@@ -1,0 +1,324 @@
+package encode
+
+import (
+	"context"
+	"fmt"
+	"sync"
+	"time"
+)
+
+// Resolver is where a program's schemas are kept by schema hash beyond the program: a schema registry
+// (spec/README.md, section 11). An app gives one to the MarshalContext; what is behind it (a table, an endpoint, a
+// file) is the app's. The library checks every descriptor a Resolver answers against the hash it was asked for,
+// so a Resolver needs no trust.
+type Resolver interface {
+	// Resolve answers the descriptor, in the JSON form, of each hash the registry holds, keyed by the hash in hex.
+	// A hash the registry does not hold is left out: unknown is an answer. An error is a failure: the registry
+	// could not answer.
+	Resolve(ctx context.Context, hashes []string) (map[string][]byte, error)
+	// Register keeps descriptors in the JSON form. The registry computes each one's hash itself.
+	Register(ctx context.Context, descriptors [][]byte) error
+}
+
+// UnknownSchema is what reading a message does when nothing resolves the hash it was written under.
+type UnknownSchema int
+
+const (
+	// RefuseUnknownSchema refuses the message with an UnknownSchemaError, which names the hash. The default.
+	RefuseUnknownSchema UnknownSchema = iota
+	// PassUnknownSchema answers the message's bytes and the hash undecoded, for a reader that stores or forwards
+	// what it reads.
+	PassUnknownSchema
+)
+
+// DefaultRegistryTimeout is how long one call to a Resolver may take when MarshalConfig.Timeout is not set.
+const DefaultRegistryTimeout = 5 * time.Second
+
+// MarshalConfig is an app's choice of how its MarshalContext behaves.
+type MarshalConfig struct {
+	// Resolver is the app's schema registry; nil for none: a schema is then only what the program holds and what
+	// a caller sends.
+	Resolver Resolver
+	// WaitForRegister: the first write of a message under a schema waits until the registry confirms the
+	// schema, and fails when the registry cannot. Otherwise the schema is registered in the background and the
+	// write goes on; a registration that fails is tried again at the next write.
+	WaitForRegister bool
+	// Timeout bounds each call to the Resolver; 0 is DefaultRegistryTimeout.
+	Timeout time.Duration
+	// Unknown is what reading does with a writer's hash nothing resolves.
+	Unknown UnknownSchema
+}
+
+// maxSentSchemas bounds the schemas a process keeps from descriptors that callers send with their calls, which
+// are untrusted input. Past it a sent descriptor is compiled for the call and not kept.
+const maxSentSchemas = 4096
+
+// MarshalContext holds what a process knows of schemas: its own, those it resolved and those callers sent, each
+// compiled once, the transcoders between them, and which of its own it has registered. One per process, shared:
+// Marshal. Safe for use by many goroutines.
+type MarshalContext struct {
+	mu          sync.Mutex
+	config      MarshalConfig
+	schemas     map[string]*Schema // the program's own and those the resolver answered, for the life of the process
+	sent        map[string]*Schema // from descriptors callers sent, at most maxSentSchemas
+	transcoders map[[2]string]*Transcoder
+	registered  map[string]*registration
+}
+
+type registration struct {
+	done chan struct{} // closed when the registry has answered
+	err  error
+}
+
+// NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal.
+func NewMarshalContext(config MarshalConfig) *MarshalContext {
+	return &MarshalContext{
+		config:      config,
+		schemas:     map[string]*Schema{},
+		sent:        map[string]*Schema{},
+		transcoders: map[[2]string]*Transcoder{},
+		registered:  map[string]*registration{},
+	}
+}
+
+var shared = NewMarshalContext(MarshalConfig{})
+
+// Marshal is the process's MarshalContext, shared by everything in the process that reads or writes messages.
+func Marshal() *MarshalContext { return shared }
+
+// Configure sets the context's configuration. What the context holds is kept: a schema does not change.
+func (m *MarshalContext) Configure(config MarshalConfig) {
+	m.mu.Lock()
+	m.config = config
+	m.mu.Unlock()
+}
+
+// Config is the context's configuration.
+func (m *MarshalContext) Config() MarshalConfig {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.config
+}
+
+func (m *MarshalContext) timeout() time.Duration {
+	if t := m.Config().Timeout; t > 0 {
+		return t
+	}
+	return DefaultRegistryTimeout
+}
+
+// Own is the schema of a codec the program holds, compiled from the codec's descriptor once.
+func Own[T any](m *MarshalContext, c Codec[T]) (*Schema, error) {
+	return m.own(c.Name, c.Schema, c.Descriptor)
+}
+
+func (m *MarshalContext) own(name, hash, descriptor string) (*Schema, error) {
+	m.mu.Lock()
+	s := m.schemas[hash]
+	m.mu.Unlock()
+	if s != nil {
+		return s, nil
+	}
+	if descriptor == "" {
+		return nil, fmt.Errorf("%s: the codec has no descriptor", name)
+	}
+	s, err := CompileDescriptorJSON([]byte(descriptor), hash)
+	if err != nil {
+		return nil, At(err, name)
+	}
+	m.mu.Lock()
+	m.schemas[hash] = s
+	m.mu.Unlock()
+	return s, nil
+}
+
+// Schema answers the schema of `hash` (64 hex digits), looked for in this order: what the context holds (the
+// program's own schemas and those resolved before), `sent` (a descriptor a caller sent with the call, refused
+// unless it has that hash), then the Resolver. nil and no error: none of them has it, or the Resolver failed or
+// passed its timeout; a server then asks the caller for its descriptors.
+func (m *MarshalContext) Schema(ctx context.Context, hash string, sent []byte) (*Schema, error) {
+	s, _, err := m.find(ctx, hash, sent)
+	return s, err
+}
+
+// find is Schema, and the Resolver's failure when there was one.
+func (m *MarshalContext) find(ctx context.Context, hash string, sent []byte) (s *Schema, resolverErr, err error) {
+	m.mu.Lock()
+	s = m.schemas[hash]
+	if s == nil {
+		s = m.sent[hash]
+	}
+	resolver := m.config.Resolver
+	m.mu.Unlock()
+	if s != nil {
+		return s, nil, nil
+	}
+	if len(sent) > 0 {
+		if s, err = CompileDescriptorJSON(sent, hash); err != nil {
+			return nil, nil, err
+		}
+		m.mu.Lock()
+		if len(m.sent) < maxSentSchemas {
+			m.sent[hash] = s
+		}
+		m.mu.Unlock()
+		return s, nil, nil
+	}
+	if resolver == nil {
+		return nil, nil, nil
+	}
+	rctx, cancel := context.WithTimeout(ctx, m.timeout())
+	defer cancel()
+	answered, err := resolver.Resolve(rctx, []string{hash})
+	if err != nil {
+		return nil, fmt.Errorf("the schema registry: %w", err), nil
+	}
+	text, ok := answered[hash]
+	if !ok {
+		return nil, nil, nil
+	}
+	if s, err = CompileDescriptorJSON(text, hash); err != nil {
+		return nil, fmt.Errorf("the schema registry's answer: %w", err), nil
+	}
+	m.mu.Lock()
+	m.schemas[hash] = s
+	m.mu.Unlock()
+	return s, nil, nil
+}
+
+// Transcoder answers the transcoder from the writer's schema to the reader's, made once per pair.
+func (m *MarshalContext) Transcoder(writer, reader *Schema) (*Transcoder, error) {
+	key := [2]string{writer.HashHex(), reader.HashHex()}
+	m.mu.Lock()
+	t := m.transcoders[key]
+	m.mu.Unlock()
+	if t != nil {
+		return t, nil
+	}
+	t, err := NewTranscoder(writer, reader)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	if len(m.transcoders) < maxSentSchemas {
+		m.transcoders[key] = t
+	}
+	m.mu.Unlock()
+	return t, nil
+}
+
+// Writing is what a program does before the first write of a message under a codec's schema, and may do before
+// every write: the schema is registered once per process (MarshalConfig.WaitForRegister says whether the write
+// waits for the registry). With no Resolver, or a codec with no descriptor, there is nothing to register.
+func Writing[T any](ctx context.Context, m *MarshalContext, c Codec[T]) error {
+	return m.writing(ctx, c.Name, c.Schema, c.Descriptor)
+}
+
+func (m *MarshalContext) writing(ctx context.Context, name, hash, descriptor string) error {
+	m.mu.Lock()
+	config := m.config
+	r := m.registered[hash]
+	if r == nil && config.Resolver != nil && descriptor != "" {
+		r = &registration{done: make(chan struct{})}
+		m.registered[hash] = r
+		m.mu.Unlock()
+		if _, err := m.own(name, hash, descriptor); err != nil {
+			m.finish(hash, r, err)
+			return err
+		}
+		if config.WaitForRegister {
+			m.register(ctx, config.Resolver, hash, descriptor, r)
+		} else {
+			go m.register(context.WithoutCancel(ctx), config.Resolver, hash, descriptor, r)
+			return nil
+		}
+	} else {
+		m.mu.Unlock()
+	}
+	if r == nil || !config.WaitForRegister {
+		return nil
+	}
+	select {
+	case <-r.done:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	if r.err != nil {
+		return fmt.Errorf("%s: the schema %s is not registered: %w", name, hash, r.err)
+	}
+	return nil
+}
+
+func (m *MarshalContext) register(ctx context.Context, resolver Resolver, hash, descriptor string, r *registration) {
+	ctx, cancel := context.WithTimeout(ctx, m.timeout())
+	defer cancel()
+	m.finish(hash, r, resolver.Register(ctx, [][]byte{[]byte(descriptor)}))
+}
+
+// finish records a registration's outcome; a failed one is forgotten, so the next write tries again.
+func (m *MarshalContext) finish(hash string, r *registration, err error) {
+	r.err = err
+	if err != nil {
+		m.mu.Lock()
+		if m.registered[hash] == r {
+			delete(m.registered, hash)
+		}
+		m.mu.Unlock()
+	}
+	close(r.done)
+}
+
+// Undecoded is a message whose writer's schema nothing resolved, as written: PassUnknownSchema.
+type Undecoded struct {
+	Hash  string // the schema hash the message was written under, in hex
+	Bytes []byte // the message in msgpack
+}
+
+// UnknownSchemaError refuses a message written under a schema hash nothing resolved: RefuseUnknownSchema.
+type UnknownSchemaError struct {
+	Message  string // the name of the message the reader reads
+	Hash     string // the writer's schema hash, in hex
+	Resolver error  // the Resolver's failure, when it failed rather than answered unknown
+}
+
+func (e *UnknownSchemaError) Error() string {
+	if e.Resolver != nil {
+		return fmt.Sprintf("%s: written under the schema %s, which neither this program nor the schema registry holds (%v)", e.Message, e.Hash, e.Resolver)
+	}
+	return fmt.Sprintf("%s: written under the schema %s, which neither this program nor the schema registry holds", e.Message, e.Hash)
+}
+
+// DecodeFrom reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the
+// codec's message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema,
+// which the context looks for as Schema does (spec section 10). A writer's hash nothing resolves is refused with an
+// UnknownSchemaError, or with PassUnknownSchema answered as Undecoded and no message.
+func DecodeFrom[T any](ctx context.Context, m *MarshalContext, c Codec[T], writer string, b []byte) (*T, *Undecoded, error) {
+	if writer == c.Schema {
+		msg, err := c.Decode(b)
+		return msg, nil, err
+	}
+	reader, err := Own(m, c)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: written under the schema %s, and this program cannot read another schema: %w", c.Name, writer, err)
+	}
+	ws, resolverErr, err := m.find(ctx, writer, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ws == nil {
+		if m.Config().Unknown == PassUnknownSchema {
+			return nil, &Undecoded{Hash: writer, Bytes: b}, nil
+		}
+		return nil, nil, &UnknownSchemaError{Message: c.Name, Hash: writer, Resolver: resolverErr}
+	}
+	t, err := m.Transcoder(ws, reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%s: written under the schema %s, which this program cannot read: %w", c.Name, writer, err)
+	}
+	body, err := t.Transcode(b)
+	if err != nil {
+		return nil, nil, At(err, c.Name)
+	}
+	msg, err := c.Decode(body)
+	return msg, nil, err
+}
