@@ -3,6 +3,8 @@
 
 import { JsonReader, JsonWriter } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
+import { Schema, compile } from "./descriptor.js";
+import { readDescriptorJson } from "./descriptor_message.js";
 import { EncodeError, at } from "./prims.js";
 
 export interface CodecParts<T> {
@@ -18,6 +20,10 @@ export interface CodecParts<T> {
    * the field is when the message leaves the field out.
    */
   jsonSchema: string;
+  /** The message's descriptor in the JSON form (spec/README.md, section 8): what a reader that holds another schema
+   * of the message needs to transcode it (section 10). Absent in a codec generated before descriptors were.
+   */
+  descriptor?: string;
 }
 
 export class Codec<T> implements CodecParts<T> {
@@ -28,6 +34,7 @@ export class Codec<T> implements CodecParts<T> {
   readonly writeJson: (w: JsonWriter, m: T) => void;
   readonly readJson: (r: JsonReader) => T;
   readonly jsonSchema: string;
+  readonly descriptor: string;
 
   constructor(parts: CodecParts<T>) {
     this.name = parts.name;
@@ -37,6 +44,20 @@ export class Codec<T> implements CodecParts<T> {
     this.writeJson = parts.writeJson;
     this.readJson = parts.readJson;
     this.jsonSchema = parts.jsonSchema;
+    this.descriptor = parts.descriptor ?? "";
+  }
+
+  /** The Schema of the codec's descriptor. Refuses a codec with no descriptor, and a descriptor that does not compile
+   * or does not have the codec's schema hash.
+   */
+  compileDescriptor(): Schema {
+    if (this.descriptor === "") throw new EncodeError(`${this.name}: the codec has no descriptor`);
+    return compileDescriptorJson(this.descriptor, this.schema);
+  }
+
+  /** The descriptor as the bytes an RPC header's requestDescriptor or responseDescriptor carries. */
+  descriptorBytes(): Uint8Array {
+    return new TextEncoder().encode(this.descriptor);
   }
 
   /** m in msgpack. A message that holds an enum or a union with no case set cannot be written. */
@@ -76,6 +97,22 @@ export class Codec<T> implements CodecParts<T> {
     if (!/^[0-9a-f]{64}$/.test(this.schema)) throw new Error(`the schema hash of ${this.name} is not 64 hex digits: "${this.schema}"`);
     return Uint8Array.from(this.schema.match(/../g)!, (x) => parseInt(x, 16));
   }
+}
+
+/** Reads a descriptor in the JSON form and compiles it, and refuses one whose schema hash is not `hash` (64 hex
+ * digits): a descriptor is trusted for the hash it says it has only when it has that hash. As the Go library's
+ * CompileDescriptorJSON.
+ */
+export function compileDescriptorJson(text: string | Uint8Array, hash: string): Schema {
+  let s: Schema;
+  try {
+    s = compile(readDescriptorJson(text));
+  } catch (e) {
+    if (e instanceof EncodeError) throw new EncodeError(`the descriptor: ${e.message}`);
+    throw e;
+  }
+  if (s.hashHex !== hash) throw new EncodeError(`the descriptor has the schema hash ${s.hashHex}, not ${hash}`);
+  return s;
 }
 
 /** An endpoint a model declares: the endpoint's name on the wire (service.v1.Method), its request and its response.
