@@ -20,11 +20,11 @@ test("a codec's descriptor compiles to the codec's schema hash", () => {
 
 test("a descriptor with another schema hash is refused", () => {
   const other = "00".repeat(32);
-  assert.throws(() => codec(other, descriptorText).compileDescriptor(), new EncodeError(`the descriptor has the schema hash ${hash}, not ${other}`));
+  assert.throws(() => codec(other, descriptorText).compileDescriptor(), (e: Error) => e instanceof EncodeError && e.message === `the descriptor has the schema hash ${hash}, not ${other}`);
 });
 
 test("a codec with no descriptor is refused, and a codec made without one has none", () => {
-  assert.throws(() => codec(hash).compileDescriptor(), new EncodeError("Descriptor: the codec has no descriptor"));
+  assert.throws(() => codec(hash).compileDescriptor(), (e: Error) => e instanceof EncodeError && e.message === "Descriptor: the codec has no descriptor");
   assert.equal(codec(hash).descriptor, "");
 });
 
