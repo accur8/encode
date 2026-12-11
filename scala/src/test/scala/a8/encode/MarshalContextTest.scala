@@ -43,6 +43,12 @@ class MarshalContextTest extends munit.FunSuite {
         failure.toLeft(descriptors.foreach(d => kept(Schema.compile(DescriptorMessage.readJson(d)).hashHex) = d))
       }
     }
+    @volatile var seenFailure: Option[String] = None
+    val told = mutable.ArrayBuffer.empty[Seq[String]]
+    def seen(hashes: Seq[String]) = synchronized {
+      seenFailure.toLeft(told += hashes.sorted)
+    }
+    def toldNow: Seq[Seq[String]] = synchronized(told.toSeq)
   }
 
   private def waitFor(ok: => Boolean): Unit = {
@@ -148,9 +154,38 @@ class MarshalContextTest extends munit.FunSuite {
     val slow = new Resolver {
       def resolve(hashes: Seq[String]) = { Thread.sleep(10_000); Right(Map.empty) }
       def register(descriptors: Seq[Array[Byte]]) = Right(())
+      def seen(hashes: Seq[String]) = Right(())
     }
     val m = new MarshalContext(MarshalConfig(resolver = Some(slow), timeout = java.time.Duration.ofMillis(50)))
     val e = intercept[UnknownSchemaException](m.decodeFrom(reader, writer.schema, order))
     assert(e.getMessage.contains("did not answer within 50 ms"), e.getMessage)
+  }
+
+  test("what a program writes and reads is told with seen: the first at once, then at most once per seenEvery; a failed report's hashes go with the next") {
+    val every = java.time.Duration.ofMillis(50)
+    val registry = new FakeRegistry
+    val m = new MarshalContext(MarshalConfig(resolver = Some(registry), seenEvery = every))
+    m.writing(writer)
+    waitFor(registry.toldNow.size == 1)
+    assertEquals(registry.toldNow.head, Seq(writer.schema))
+    // within seenEvery nothing is told; the next note after it tells every hash noted since, once each: the
+    // writer's hash noted only by reading, twice, and one noted by hand
+    (1 to 2).foreach(_ => m.decodeFrom(reader, writer.schema, order))
+    m.seen("cc")
+    assertEquals(registry.toldNow.size, 1)
+    Thread.sleep(60)
+    m.seen()
+    waitFor(registry.toldNow.size == 2)
+    assertEquals(registry.toldNow(1), Seq(writer.schema, "cc").sorted)
+
+    val failing = new FakeRegistry
+    failing.seenFailure = Some("down")
+    val f = new MarshalContext(MarshalConfig(resolver = Some(failing), seenEvery = every))
+    f.seen("aa")
+    Thread.sleep(60)
+    failing.seenFailure = None
+    f.seen("bb")
+    waitFor(failing.toldNow.size == 1)
+    assertEquals(failing.toldNow.head, Seq("aa", "bb"))
   }
 }

@@ -3,6 +3,7 @@ package encode
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -44,6 +45,24 @@ type fakeRegistry struct {
 	registers int
 	fail      error
 	hold      chan struct{} // when set, Register waits for it to close
+	told      [][]string    // each Seen call's hashes, sorted
+	failSeen  error
+}
+
+func (f *fakeRegistry) Seen(ctx context.Context, hashes []string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failSeen != nil {
+		return f.failSeen
+	}
+	f.told = append(f.told, slices.Sorted(slices.Values(hashes)))
+	return nil
+}
+
+func (f *fakeRegistry) seenCalls() [][]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.told)
 }
 
 func (f *fakeRegistry) Resolve(ctx context.Context, hashes []string) (map[string][]byte, error) {
@@ -275,6 +294,57 @@ func TestMarshalRegisterInTheBackground(t *testing.T) {
 	m = NewMarshalContext(MarshalConfig{Resolver: failing, WaitForRegister: true})
 	if err := Writing(ctx, m, writer); err == nil || !strings.Contains(err.Error(), "refused") {
 		t.Fatalf("a waiting write did not fail with the registry: %v", err)
+	}
+}
+
+// What a program writes and reads is told to the registry with Seen: the first at once, then at most once per
+// SeenEvery, each hash once per report; what a failed report did not tell goes with the next.
+func TestMarshalSeen(t *testing.T) {
+	ctx := context.Background()
+	writer := valueCodec(t, orderWriterDescriptor)
+	reader := valueCodec(t, orderReaderDescriptor)
+	registry := &fakeRegistry{kept: map[string][]byte{}}
+	m := NewMarshalContext(MarshalConfig{Resolver: registry, SeenEvery: 50 * time.Millisecond})
+
+	if err := Writing(ctx, m, writer); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return len(registry.seenCalls()) == 1 })
+	if got := registry.seenCalls()[0]; !slices.Equal(got, []string{writer.Schema}) {
+		t.Fatalf("first report %v, want the written hash", got)
+	}
+	// Within SeenEvery nothing is told; the next note after it tells every hash noted since, once each: here
+	// the writer's hash, noted only by reading (DecodeFrom), twice, and one noted by hand.
+	msg := writeOrder(t, writer)
+	for range 2 {
+		if _, _, err := DecodeFrom(ctx, m, reader, writer.Schema, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.Seen("cc")
+	if n := len(registry.seenCalls()); n != 1 {
+		t.Fatalf("%d reports within SeenEvery, want 1", n)
+	}
+	time.Sleep(60 * time.Millisecond)
+	m.Seen()
+	waitFor(t, func() bool { return len(registry.seenCalls()) == 2 })
+	if got, want := registry.seenCalls()[1], slices.Sorted(slices.Values([]string{writer.Schema, "cc"})); !slices.Equal(got, want) {
+		t.Fatalf("second report %v, want %v", got, want)
+	}
+
+	// A failed report's hashes are told with the next.
+	failing := &fakeRegistry{kept: map[string][]byte{}, failSeen: errors.New("down")}
+	m = NewMarshalContext(MarshalConfig{Resolver: failing, SeenEvery: 50 * time.Millisecond})
+	m.Seen("aa")
+	waitFor(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return !m.reporting && len(m.seen) == 1 })
+	failing.mu.Lock()
+	failing.failSeen = nil
+	failing.mu.Unlock()
+	time.Sleep(60 * time.Millisecond)
+	m.Seen("bb")
+	waitFor(t, func() bool { return len(failing.seenCalls()) == 1 })
+	if got := failing.seenCalls()[0]; !slices.Equal(got, []string{"aa", "bb"}) {
+		t.Fatalf("report after a failure %v, want [aa bb]", got)
 	}
 }
 

@@ -18,6 +18,10 @@ export interface Resolver {
   resolve(hashes: string[]): Promise<ReadonlyMap<string, string | Uint8Array>>;
   /** Keeps descriptors in the JSON form. The registry computes each one's hash itself. */
   register(descriptors: Uint8Array[]): Promise<void>;
+  /** Tells the registry the program wrote or read messages under these hashes (in hex) since it last said so: the
+   * registry keeps the last time each hash was used. A hash the registry does not hold is ignored.
+   */
+  seen(hashes: string[]): Promise<void>;
 }
 
 /** An app's choice of how its MarshalContext behaves. */
@@ -40,11 +44,17 @@ export interface MarshalConfig {
    * that stores or forwards what it reads.
    */
   unknown?: "refuse" | "pass";
+  /** How often the context tells the resolver the hashes the program wrote or read since it last did
+   * (Resolver.seen), in milliseconds; DEFAULT_SEEN_EVERY_MILLIS when absent. The first is told at once.
+   */
+  seenEveryMillis?: number;
 }
 
 export const DEFAULT_REGISTRY_TIMEOUT_MILLIS = 5000;
 
 export const DEFAULT_REGISTER_RETRY_MILLIS = 60_000;
+
+export const DEFAULT_SEEN_EVERY_MILLIS = 3_600_000;
 
 /** Bounds the schemas a process keeps from descriptors that callers send with their calls, which are untrusted input.
  * Past it a sent descriptor is compiled for the call and not kept.
@@ -81,6 +91,9 @@ export class MarshalContext {
   private readonly sent = new Map<string, Schema>(); // from descriptors callers sent, at most MAX_SENT_SCHEMAS
   private readonly registered = new Map<string, Registration>();
   private readonly transcoders = new Map<string, Transcoder>();
+  private seenHashes = new Set<string>(); // written or read since the last report to the resolver
+  private seenAt: number | undefined; // Date.now() when the last report started
+  private reporting = false;
 
   constructor(config: MarshalConfig = {}) {
     this.config = config;
@@ -152,6 +165,7 @@ export class MarshalContext {
    * descriptor, there is nothing to register.
    */
   async writing<T>(codec: Codec<T>): Promise<void> {
+    this.seen(codec.schema);
     const config = this.config;
     const resolver = config.resolver;
     if (resolver === undefined || codec.descriptor === "") return;
@@ -178,6 +192,32 @@ export class MarshalContext {
     if (failure !== undefined) throw new EncodeError(`${codec.name}: the schema ${codec.schema} is not registered: ${failure}`);
   }
 
+  /** Notes that the program wrote or read messages under these hashes (in hex). The context tells its resolver the
+   * hashes it noted, in the background, at once the first time and then at most once per seenEveryMillis; nothing
+   * waits on it, and hashes a failed report did not tell are told with the next. writing and decodeFrom note what
+   * they write and read; a program that reads by other means notes what it reads here.
+   */
+  seen(...hashes: string[]): void {
+    for (const h of hashes) this.seenHashes.add(h);
+    const resolver = this.config.resolver;
+    const every = this.config.seenEveryMillis ?? DEFAULT_SEEN_EVERY_MILLIS;
+    if (resolver === undefined || this.reporting || this.seenHashes.size === 0) return;
+    if (this.seenAt !== undefined && Date.now() - this.seenAt < every) return;
+    const told = [...this.seenHashes];
+    this.seenHashes = new Set();
+    this.seenAt = Date.now();
+    this.reporting = true;
+    this.within(resolver.seen(told)).then(
+      () => {
+        this.reporting = false;
+      },
+      () => {
+        this.reporting = false;
+        for (const h of told) this.seenHashes.add(h);
+      },
+    );
+  }
+
   /** The transcoder from the writer's schema to the reader's, made once per pair. */
   transcoder(writer: Schema, reader: Schema): Transcoder {
     const key = writer.hashHex + reader.hashHex;
@@ -195,6 +235,7 @@ export class MarshalContext {
    * UnknownSchemaError, or with unknown "pass" answered undecoded.
    */
   async decodeFrom<T>(codec: Codec<T>, writer: string, bytes: Uint8Array): Promise<Decoded<T>> {
+    this.seen(writer);
     if (writer === codec.schema) return { message: codec.decode(bytes) };
     let reader: Schema;
     try {

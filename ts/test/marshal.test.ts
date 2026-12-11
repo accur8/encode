@@ -46,6 +46,12 @@ class FakeRegistry implements Resolver {
     if (this.failure !== undefined) throw new Error(this.failure);
     for (const d of descriptors) this.kept.set(compile(readDescriptorJson(d)).hashHex, d);
   }
+  seenFailure?: string;
+  told: string[][] = [];
+  async seen(hashes: string[]) {
+    if (this.seenFailure !== undefined) throw new Error(this.seenFailure);
+    this.told.push([...hashes].sort());
+  }
 }
 
 async function refusal(body: () => Promise<unknown>): Promise<unknown> {
@@ -152,7 +158,35 @@ test("in the background a write does not wait, and a failed registration is trie
 });
 
 test("a resolver that does not answer within the timeout is a failure", async () => {
-  const slow: Resolver = { resolve: () => new Promise(() => {}), register: async () => {} };
+  const slow: Resolver = { resolve: () => new Promise(() => {}), register: async () => {}, seen: async () => {} };
   const e = await refusal(() => new MarshalContext({ resolver: slow, timeoutMillis: 50 }).decodeFrom(reader, writer.schema, order));
   assert.ok(e instanceof UnknownSchemaError && e.message.includes("did not answer within 50 ms"), String(e));
+});
+
+test("what a program writes and reads is told with seen: the first at once, then at most once per seenEveryMillis; a failed report's hashes go with the next", async () => {
+  const registry = new FakeRegistry();
+  const m = new MarshalContext({ resolver: registry, seenEveryMillis: 50 });
+  await m.writing(writer);
+  await waitFor(() => registry.told.length === 1);
+  assert.deepEqual(registry.told[0], [writer.schema]);
+  // within seenEveryMillis nothing is told; the next note after it tells every hash noted since, once each: the
+  // writer's hash noted only by reading, twice, and one noted by hand
+  registry.kept.set(writer.schema, writerDescriptor);
+  for (let i = 0; i < 2; i++) await m.decodeFrom(reader, writer.schema, order);
+  m.seen("cc");
+  assert.equal(registry.told.length, 1);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  m.seen();
+  await waitFor(() => registry.told.length === 2);
+  assert.deepEqual(registry.told[1], [writer.schema, "cc"].sort());
+
+  const failing = new FakeRegistry();
+  failing.seenFailure = "down";
+  const f = new MarshalContext({ resolver: failing, seenEveryMillis: 50 });
+  f.seen("aa");
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  failing.seenFailure = undefined;
+  f.seen("bb");
+  await waitFor(() => failing.told.length === 1);
+  assert.deepEqual(failing.told[0], ["aa", "bb"]);
 });

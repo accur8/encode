@@ -10,6 +10,6 @@ export type { Case, Declared, Descriptor, Field, Scalar, Shape, Type } from "./d
 export { CaseValue, Entries, MemberValue, Millis, Rec } from "./values.js";
 export type { Value } from "./values.js";
 export { descriptorJson, descriptorMsgpack, descriptorOfDescriptor, descriptorSchema, readDescriptor, readDescriptorJson } from "./descriptor_message.js";
-export { DEFAULT_REGISTER_RETRY_MILLIS, DEFAULT_REGISTRY_TIMEOUT_MILLIS, MAX_SENT_SCHEMAS, MarshalContext, UnknownSchemaError } from "./marshal.js";
+export { DEFAULT_REGISTER_RETRY_MILLIS, DEFAULT_REGISTRY_TIMEOUT_MILLIS, DEFAULT_SEEN_EVERY_MILLIS, MAX_SENT_SCHEMAS, MarshalContext, UnknownSchemaError } from "./marshal.js";
 export type { Decoded, MarshalConfig, Resolver } from "./marshal.js";
 export { Transcoder } from "./transcode.js";
