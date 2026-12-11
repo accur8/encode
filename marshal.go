@@ -18,6 +18,9 @@ type Resolver interface {
 	Resolve(ctx context.Context, hashes []string) (map[string][]byte, error)
 	// Register keeps descriptors in the JSON form. The registry computes each one's hash itself.
 	Register(ctx context.Context, descriptors [][]byte) error
+	// Seen tells the registry the program wrote or read messages under these hashes (in hex) since it last said
+	// so: the registry keeps the last time each hash was used. A hash the registry does not hold is ignored.
+	Seen(ctx context.Context, hashes []string) error
 }
 
 // UnknownSchema is what reading a message does when nothing resolves the hash it was written under.
@@ -38,6 +41,9 @@ const DefaultRegistryTimeout = 5 * time.Second
 // not set.
 const DefaultRegisterRetry = time.Minute
 
+// DefaultSeenEvery is how often a context reports the hashes it used when MarshalConfig.SeenEvery is not set.
+const DefaultSeenEvery = time.Hour
+
 // MarshalConfig is an app's choice of how its MarshalContext behaves.
 type MarshalConfig struct {
 	// Resolver is the app's schema registry; nil for none: a schema is then only what the program holds and what
@@ -54,6 +60,9 @@ type MarshalConfig struct {
 	Timeout time.Duration
 	// Unknown is what reading does with a writer's hash nothing resolves.
 	Unknown UnknownSchema
+	// SeenEvery is how often the context tells the Resolver the hashes the program wrote or read since it last
+	// did (Resolver.Seen); 0 is DefaultSeenEvery. The first is told at once.
+	SeenEvery time.Duration
 }
 
 // maxSentSchemas bounds the schemas a process keeps from descriptors that callers send with their calls, which
@@ -70,6 +79,9 @@ type MarshalContext struct {
 	sent        map[string]*Schema // from descriptors callers sent, at most maxSentSchemas
 	transcoders map[[2]string]*Transcoder
 	registered  map[string]*registration
+	seen        map[string]struct{} // hashes written or read since the last report to the Resolver
+	seenAt      time.Time           // when the last report started
+	reporting   bool                // a report is under way
 }
 
 type registration struct {
@@ -86,6 +98,7 @@ func NewMarshalContext(config MarshalConfig) *MarshalContext {
 		sent:        map[string]*Schema{},
 		transcoders: map[[2]string]*Transcoder{},
 		registered:  map[string]*registration{},
+		seen:        map[string]struct{}{},
 	}
 }
 
@@ -223,6 +236,7 @@ func Writing[T any](ctx context.Context, m *MarshalContext, c Codec[T]) error {
 }
 
 func (m *MarshalContext) writing(ctx context.Context, name, hash, descriptor string) error {
+	m.Seen(hash)
 	m.mu.Lock()
 	config := m.config
 	r := m.registered[hash]
@@ -285,6 +299,47 @@ func retryAfter(c MarshalConfig) time.Duration {
 	return DefaultRegisterRetry
 }
 
+// Seen notes that the program wrote or read messages under these hashes (in hex). The context tells its Resolver
+// the hashes it noted, in the background, at once the first time and then at most once per SeenEvery; nothing waits
+// on it, and hashes a failed report did not tell are told with the next. Writing and DecodeFrom note what they write
+// and read; a program that reads by other means notes what it reads here.
+func (m *MarshalContext) Seen(hashes ...string) {
+	m.mu.Lock()
+	for _, h := range hashes {
+		m.seen[h] = struct{}{}
+	}
+	resolver := m.config.Resolver
+	every := m.config.SeenEvery
+	if every <= 0 {
+		every = DefaultSeenEvery
+	}
+	if resolver == nil || m.reporting || len(m.seen) == 0 || (!m.seenAt.IsZero() && time.Since(m.seenAt) < every) {
+		m.mu.Unlock()
+		return
+	}
+	told := make([]string, 0, len(m.seen))
+	for h := range m.seen {
+		told = append(told, h)
+	}
+	m.seen = map[string]struct{}{}
+	m.seenAt = time.Now()
+	m.reporting = true
+	m.mu.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), m.timeout())
+		defer cancel()
+		err := resolver.Seen(ctx, told)
+		m.mu.Lock()
+		m.reporting = false
+		if err != nil {
+			for _, h := range told {
+				m.seen[h] = struct{}{}
+			}
+		}
+		m.mu.Unlock()
+	}()
+}
+
 // Undecoded is a message whose writer's schema nothing resolved, as written: PassUnknownSchema.
 type Undecoded struct {
 	Hash  string // the schema hash the message was written under, in hex
@@ -310,6 +365,7 @@ func (e *UnknownSchemaError) Error() string {
 // which the context looks for as Schema does (spec section 10). A writer's hash nothing resolves is refused with an
 // UnknownSchemaError, or with PassUnknownSchema answered as Undecoded and no message.
 func DecodeFrom[T any](ctx context.Context, m *MarshalContext, c Codec[T], writer string, b []byte) (*T, *Undecoded, error) {
+	m.Seen(writer)
 	if writer == c.Schema {
 		msg, err := c.Decode(b)
 		return msg, nil, err

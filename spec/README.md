@@ -350,14 +350,17 @@ A program reads a message written under another schema only when it holds the wr
 writer that is gone: a stored message, or a caller of another build. This section is the interface each library
 gives a program; what is behind a registry (a table, an endpoint, a file) is the program's.
 
-**The resolver** is what a program implements, with two operations:
+**The resolver** is what a program implements, with three operations:
 
     resolve(hashes)       -> the descriptor, in the JSON form, of each hash the registry holds
     register(descriptors) -> done
+    seen(hashes)          -> done
 
 A hash the registry does not hold is left out of resolve's answer: unknown is an answer, apart from a failure (the
 registry could not answer). register takes descriptors only: the registry computes each one's hash itself, so no
-writer can keep a descriptor under a hash the descriptor does not have.
+writer can keep a descriptor under a hash the descriptor does not have. seen tells the registry the program wrote or
+read messages under the hashes since it last said so, so the registry keeps the last time each hash was used: what
+says an old schema can go.
 
 **The marshal context** is made once in a process and shared by everything in the process that reads or writes
 messages. The context holds the schemas the process knows, each compiled once, the transcoders between them, the
@@ -381,6 +384,12 @@ before there was a registry.
 per hash per process. A registry's own messages are not registered or resolved through the registry: a program
 and the registry hold their codecs compiled in.
 
+**Seen:** the context notes the hash of each message the program writes and each writer's hash it reads, as a set,
+and tells the resolver the set with seen, in the background: at once the first time, then at most once per *seen
+every*. Nothing waits on it; the hashes of a report that fails are told with the next. A program that reads messages
+by other means than the context notes their hashes itself. So the last use a registry keeps of a hash is late by at
+most *seen every* for any running program.
+
 **The configuration**, the program's choice:
 
 | Setting | What it says | Default |
@@ -388,6 +397,7 @@ and the registry hold their codecs compiled in.
 | wait for register | the first write under a schema waits until the registry confirms the schema, and fails when the registry cannot; otherwise the schema is registered in the background and the write goes on | do not wait |
 | retry after | how long after a failed registration the next is tried: the first write that long or longer after the failure registers again, and the writes before it do not, so a registry that is down, or an environment with none, is not asked at every write | 1 minute |
 | timeout | how long one call to the resolver may take | 5 seconds |
+| seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 
 **Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala blocks
@@ -399,3 +409,4 @@ its thread (a virtual thread). TypeScript cannot block, and its resolver's opera
 | the resolver | `encode.Resolver` | `a8.encode.Resolver` | `Resolver` |
 | before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `await m.writing(codec)` |
 | a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
+| a hash read by other means | `m.Seen(hash)` | `m.seen(hash)` | `m.seen(hash)` |

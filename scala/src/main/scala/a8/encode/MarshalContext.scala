@@ -17,6 +17,11 @@ trait Resolver {
 
   /** Keeps descriptors in the JSON form. The registry computes each one's hash itself. */
   def register(descriptors: Seq[Array[Byte]]): Either[String, Unit]
+
+  /** Tells the registry the program wrote or read messages under these hashes (in hex) since it last said so: the
+    * registry keeps the last time each hash was used. A hash the registry does not hold is ignored.
+    */
+  def seen(hashes: Seq[String]): Either[String, Unit]
 }
 
 /** What reading a message does when nothing resolves the hash it was written under. */
@@ -36,14 +41,16 @@ enum UnknownSchema {
   * and fails when the registry cannot; otherwise the schema is registered in the background and the write goes
   * on. A registration that fails is tried again at the first write retryAfter or more later, so a registry that is
   * down, or an environment with none, is not asked again at every write. timeout: how long one call to the resolver
-  * may take. unknown: what reading does with a writer's hash nothing resolves.
+  * may take. unknown: what reading does with a writer's hash nothing resolves. seenEvery: how often the context
+  * tells the resolver the hashes the program wrote or read since it last did (Resolver.seen); the first at once.
   */
 final case class MarshalConfig(
     resolver: Option[Resolver] = None,
     waitForRegister: Boolean = false,
     retryAfter: java.time.Duration = java.time.Duration.ofMinutes(1),
     timeout: java.time.Duration = java.time.Duration.ofSeconds(5),
-    unknown: UnknownSchema = UnknownSchema.Refuse)
+    unknown: UnknownSchema = UnknownSchema.Refuse,
+    seenEvery: java.time.Duration = java.time.Duration.ofHours(1))
 
 /** A message read by MarshalContext.decodeFrom: the message, or with UnknownSchema.Pass the bytes undecoded. */
 enum Decoded[+T] {
@@ -77,6 +84,40 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   private val sent = new ConcurrentHashMap[String, Schema]()
   private val registered = new ConcurrentHashMap[String, MarshalContext.Registration]()
   private val transcoders = new ConcurrentHashMap[(String, String), Transcoder]()
+  // hashes written or read since the last report to the resolver; guarded by seenLock
+  private val seenLock = new Object
+  private var seenHashes = Set.empty[String]
+  private var seenAt = Option.empty[Long] // System.nanoTime() when the last report started
+  private var reporting = false
+
+  /** Notes that the program wrote or read messages under these hashes (in hex). The context tells its resolver the
+    * hashes it noted, in the background, at once the first time and then at most once per seenEvery; nothing waits
+    * on it, and hashes a failed report did not tell are told with the next. writing and decodeFrom note what they
+    * write and read; a program that reads by other means notes what it reads here.
+    */
+  def seen(hashes: String*): Unit = {
+    val c = config
+    val told = seenLock.synchronized {
+      seenHashes ++= hashes
+      val due = seenAt.forall(at => System.nanoTime() - at >= c.seenEvery.toNanos)
+      if (c.resolver.isEmpty || reporting || seenHashes.isEmpty || !due) None
+      else {
+        val t = seenHashes
+        seenHashes = Set.empty
+        seenAt = Some(System.nanoTime())
+        reporting = true
+        Some(t)
+      }
+    }
+    for (t <- told; resolver <- c.resolver)
+      Thread.ofVirtual().start { () =>
+        val failed = MarshalContext.within(c.timeout)(resolver.seen(t.toSeq)).isLeft
+        seenLock.synchronized {
+          reporting = false
+          if (failed) seenHashes ++= t
+        }
+      }
+  }
 
   /** Sets the context's configuration. What the context holds is kept: a schema does not change. */
   def configure(c: MarshalConfig): Unit = config = c
@@ -140,6 +181,7 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     * descriptor, there is nothing to register.
     */
   def writing[T](codec: Codec[T]): Unit = {
+    seen(codec.schema)
     val c = config
     c.resolver.filter(_ => codec.descriptor.nonEmpty).foreach { resolver =>
       val mine = new MarshalContext.Registration
@@ -190,7 +232,8 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     * context looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
     * UnknownSchemaException, or with UnknownSchema.Pass answered Undecoded.
     */
-  def decodeFrom[T](codec: Codec[T], writer: String, bytes: Array[Byte]): Decoded[T] =
+  def decodeFrom[T](codec: Codec[T], writer: String, bytes: Array[Byte]): Decoded[T] = {
+    seen(writer)
     if (writer == codec.schema) Decoded.Message(codec.decode(bytes))
     else {
       val reader =
@@ -207,6 +250,7 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
           else throw new UnknownSchemaException(codec.name, writer, failure)
       }
     }
+  }
 }
 
 object MarshalContext {
