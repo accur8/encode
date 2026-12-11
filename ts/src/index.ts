@@ -3,7 +3,7 @@
 export { EncodeError, Json, Num, MAX_DURATION_MILLIS, at, base64, durationText, isJson, isNum, parseDuration, parseTimestamp, timestampText, unbase64 } from "./prims.js";
 export { Reader, Writer, noCase } from "./msgpack.js";
 export { JsonReader, JsonWriter, jsonString, member } from "./json.js";
-export { Codec, Endpoint, jsonMissing, jsonNoValue, jsonTwice, noCaseSet, notACase, readJsonList, readJsonMap, readList, readMap, writeJsonList, writeJsonMap, writeList, writeMap } from "./codec.js";
+export { Codec, Endpoint, compileDescriptorJson, jsonMissing, jsonNoValue, jsonTwice, noCaseSet, notACase, readJsonList, readJsonMap, readList, readMap, writeJsonList, writeJsonMap, writeList, writeMap } from "./codec.js";
 export type { CodecParts } from "./codec.js";
 export { Schema, compile, typeWords } from "./descriptor.js";
 export type { Case, Declared, Descriptor, Field, Scalar, Shape, Type } from "./descriptor.js";
