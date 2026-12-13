@@ -1,6 +1,6 @@
 # The Accur8 Encode spec
 
-Draft 3, 2026-11-29. A sentence here is a rule when a test vector in `vectors/` holds a library to the
+Draft 4, 2026-12-13. A sentence here is a rule when a test vector in `vectors/` holds a library to the
 sentence; section 7 lists what no vector or decision covers yet.
 
 The words *writer* and *reader* name the two ends of one message. A *library* is one language's implementation of
@@ -160,7 +160,7 @@ Reading:
 - A field the object does not have is given the field's default; a field with no default that is nullable is
   null; a field with neither is an error.
 - A member the record does not have is an error that says the member's name and the record's fields. A reader
-  can be told to read past such members.
+  can be told to read past such members: Go `JSONReader.PassUnknown`, Scala and TypeScript `passUnknown`.
 - The member `"case"` of an enum's case may come anywhere in the object. `case` is not a field's name: the
   checkpoint language reserves the word.
 - A reader fails at the first problem, and the error says where: the message's name, then the fields down to the
@@ -172,8 +172,9 @@ every problem collected) is not in this draft.
 ## 5. An endpoint
 
 An endpoint is a name, a request type and a response type. The name is the model's namespace, a dot, and the
-endpoint's name with the first letter in upper case: `orders.v2.Place`. A namespace ends in a version (`.v2`); two
-versions of an endpoint are two models.
+endpoint's name with the first letter in upper case: `orders.v2.Place`; or the endpoint's name alone, `Place`, when
+the model states no namespace. A namespace may end in a version (`orders.v2`) and need not (`orders`): a version is
+part of the name and nothing more, and two versions of an endpoint are two endpoints.
 
 A call carries the schema hash the request was written under and the schema hash the caller reads the response
 under. How a call travels (the frame, the header, authorization) is the mesh's and is not in this spec.
@@ -196,7 +197,8 @@ the error starts with the place given.
 
 ## 7. Not settled
 
-Each of these is something the Go library does one way today with no decision behind it, or does not do.
+Each of these is something the libraries do one way today with no decision behind it, or do not do. Where the
+libraries differ, the point says how.
 
 1. A `Str` that is not valid UTF-8: in msgpack, and in JSON.
 2. An object with two members of one name, or two that differ only in letter case.
@@ -206,8 +208,8 @@ Each of these is something the Go library does one way today with no decision be
    writes an `Int` as a number or as a bigint, by the reader's choice: `int()` answers a number and refuses an
    `Int` past 2^53, in line with point 6 (out of range is refused), and `bigInt()` answers every `Int`. Its
    Schema holds every `Int` as a bigint. Which of the two a generated codec uses for a field is not decided.
-6. Where a value is narrowed, a reader takes a flag, and the flags are not built. The defaults, which are what
-   a library does today:
+6. Where a value is narrowed, a reader takes a flag (section 13, not built). The defaults, which are what every
+   library does today:
    - a `Timestamp` or a `Duration` finer than a millisecond is cut to the millisecond. The flag's other
      settings: refuse, round;
    - a `Num` with digits the type it is read into does not hold (a float, a decimal of fixed precision) is
@@ -227,11 +229,17 @@ Each of these is something the Go library does one way today with no decision be
     libraries read any count of milliseconds 64 bits hold. (A `Duration` has one range in every library, in
     both forms: at most 9223372036854 milliseconds either side of zero, about 292 years, which is what the Go
     library holds in nanoseconds. A vector holds the libraries to the refusal of a longer one in msgpack.)
+    In the JSON form no library holds a `Timestamp` outside the years 0000 to 9999: every reader takes a year of
+    four digits only, and every writer writes a year outside that range as the writer's platform does, which is
+    a text that differs between libraries and that the writer's own reader refuses (the year 10000 is
+    `10000-01-01T00:00:00.000Z` from Go, `+10000-…` from Scala and `+010000-…` from TypeScript). So such a
+    `Timestamp` crosses msgpack and does not cross JSON. Whether the range is those years in both forms, or the
+    JSON form gains an expanded year that every reader takes, is not decided.
 
 ## 8. The descriptor
 
-The Go library reads a descriptor, and every vector is run by one. The three points at the section's end are
-not settled.
+Every library reads a descriptor: Go `CompileDescriptorJSON`, Scala `Schema.compileDescriptorJson`, TypeScript
+`compileDescriptorJson`. Every vector is run by one. Of the points at the section's end, one is not settled.
 
 The canonical text says what the msgpack form depends on and no more. The JSON form depends on three things the
 canonical text does not hold: a field's name as the model writes the name, the name of each member of a union,
@@ -375,14 +383,21 @@ The context looks for the schema of a hash in this order:
 4. the resolver.
 
 A schema the resolver answers is kept for the life of the process: the descriptor of a hash does not change. A
-descriptor a caller sends is untrusted input and is kept in a cache of bounded size. A resolver that fails, or
-passes the context's timeout, is the same as one that answers unknown, and its failure is named in any refusal
+descriptor a caller sends is untrusted input and is kept in a cache of at most 4096 schemas. The context also keeps
+each transcoder it makes, one per pair of hashes, in a cache of at most 4096. Neither cache evicts: when one is
+full, the context compiles the sent descriptor or makes the transcoder for the call at hand and does not keep it,
+and what the cache holds stays for the life of the process. Every library has the two caps, Go `maxSentSchemas`,
+Scala `MarshalContext.maxSentSchemas`, TypeScript `MAX_SENT_SCHEMAS`. A resolver that fails, or passes the
+context's timeout, is the same as one that answers unknown, and its failure is named in any refusal
 that follows. A server that finds no schema of a caller's hash asks the caller for its descriptors, as it did
 before there was a registry.
 
 **Registering:** a program registers a schema the first time the program writes a message under the schema, once
 per hash per process. A registry's own messages are not registered or resolved through the registry: a program
-and the registry hold their codecs compiled in.
+and the registry hold their codecs compiled in. So a resolver calls the registry by a path that does not call
+*before a write* and does not look a hash up through the context: registering a registry's request would call
+register again, and resolving a registry's response would call resolve again. A client that gives a program its
+resolver has such a call path for the registry's endpoints and for nothing else.
 
 **Seen:** the context notes the hash of each message the program writes and each writer's hash it reads, as a set,
 and tells the resolver the set with seen, in the background: at once the first time, then at most once per *seen
@@ -410,3 +425,29 @@ its thread (a virtual thread). TypeScript cannot block, and its resolver's opera
 | before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `await m.writing(codec)` |
 | a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
 | a hash read by other means | `m.Seen(hash)` | `m.seen(hash)` | `m.seen(hash)` |
+
+## 12. A field's aliases
+
+Decided, not built.
+
+A field may name the names the field had before a rename, its *aliases*. An alias is not in the canonical text: a
+renamed field is a new name in the text, so the type has a new hash, and the alias is what lets a reader read a
+message written under the old one. A reader matches a writer's field to its own by the field's name or by one of
+its aliases: a transcoder (section 10) and the JSON reader (section 4) both.
+Where the alias is declared in the model, how the descriptor carries it, and what is refused (an alias that is
+another field's name, two of the writer's fields that match one of the reader's) are to be written here with the
+build.
+
+Until then a transcoder matches a field by name alone, and a rename that changes more than letter case is a
+field taken out and another put in.
+
+## 13. Decode options
+
+Not built, apart from the two below.
+
+A reader is given options that say what to do where a value is narrowed (section 7, point 6): a `Timestamp` or a
+`Duration` finer than a millisecond, cut or refused or rounded; a `Num` with digits the type it is read into does
+not hold, refused or rounded or cut. Until they are built every library does what point 6 names as the default.
+
+Two reader options are built in every library: a JSON reader that reads past a member the record does not have
+(section 4), and the context's *unknown schema* setting (section 11).
