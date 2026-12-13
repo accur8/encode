@@ -77,6 +77,30 @@ func (s *Schema) Decode(b []byte) (Value, error) {
 // Encode is the value in the msgpack form.
 func (s *Schema) Encode(v Value) ([]byte, error) { return s.root.append(nil, v) }
 
+// ValueCodec is a Codec of a Value by a descriptor in the JSON form (section 8): the codec of a message a process
+// knows only by the message's descriptor, as generated code is the Codec of a struct. A server of an endpoint whose
+// messages are declared at run time (an endpoint a checkpoint program publishes) holds one for the request and one
+// for the response. name is the message's name, for an error to say. The codec's schema hash is the descriptor's.
+func ValueCodec(name string, descriptor []byte) (Codec[Value], error) {
+	d, err := ReadDescriptorJSON(descriptor)
+	if err != nil {
+		return Codec[Value]{}, fmt.Errorf("%s: the descriptor: %w", name, err)
+	}
+	s, err := Compile(d)
+	if err != nil {
+		return Codec[Value]{}, fmt.Errorf("%s: the descriptor: %w", name, err)
+	}
+	return Codec[Value]{
+		Name:       name,
+		Schema:     s.HashHex(),
+		Append:     func(m *Value, b []byte) ([]byte, error) { return s.root.append(b, *m) },
+		Read:       func(m *Value, r *Reader) (err error) { *m, err = s.root.read(r); return err },
+		AppendJSON: func(m *Value, b []byte) ([]byte, error) { return s.root.appendJSON(b, *m) },
+		ReadJSON:   func(m *Value, r *JSONReader) (err error) { *m, err = s.root.readJSON(r); return err },
+		Descriptor: string(descriptor),
+	}, nil
+}
+
 func notA(n *node, v Value) error {
 	return fmt.Errorf("%s: the value is a %T, which is not how a %s is held", n.name, v, n.name)
 }
