@@ -35,6 +35,17 @@ holds. The forms hold every `Num`: no count of digits is refused. The scale is a
 
 An opaque type (`opaque type JobUid = Str`) is, in a message, the type the opaque type wraps.
 
+An `Int` in TypeScript. A number of JavaScript holds an integer exactly only below 2^53 either side of zero, and an
+`Int` reaches 2^63-1. The TypeScript library reads an `Int` either way, by the reader's choice: `int()` answers a
+number and refuses an `Int` of 2^53 or more either side of zero, in both forms, with an error at the place;
+`bigInt()` answers every `Int`. Its Schema holds every `Int` as a bigint. A codec generated in TypeScript from a
+model holds an `Int` as a number, so it refuses a message with such an `Int`, which the Go and the Scala codecs
+read. The refusal is never a rounding: no `Int` is read as a different number. A field whose values reach 2^53 (a
+time in nanoseconds, a 64-bit hash or id) is to carry a mark in the model, and a generated TypeScript codec is to
+hold a marked field as a bigint. The mark changes neither the canonical text nor the schema hash: the field is an
+`Int` in every form and every language. No mark is built: the first field that needs one builds it (section 7,
+point 5).
+
 ## 2. The canonical text and the schema hash
 
 The *canonical text* of a type says everything the msgpack form of the type depends on, and nothing else. The
@@ -204,10 +215,9 @@ libraries differ, the point says how.
 2. An object with two members of one name, or two that differ only in letter case.
 3. A `Map` with one key twice.
 4. Limits: how deep a message nests, and how long a string is.
-5. An `Int` past 2^53, which a number of JavaScript does not hold exactly. The TypeScript library reads and
-   writes an `Int` as a number or as a bigint, by the reader's choice: `int()` answers a number and refuses an
-   `Int` past 2^53, in line with point 6 (out of range is refused), and `bigInt()` answers every `Int`. Its
-   Schema holds every `Int` as a bigint. Which of the two a generated codec uses for a field is not decided.
+5. The mark a model puts on a field whose `Int` values reach 2^53, so that a generated TypeScript codec holds the
+   field as a bigint (section 1, an `Int` in TypeScript): the mark is not built, and its form (an annotation on the
+   field, or an opaque type the generators know) is not decided.
 6. Where a value is narrowed, a reader takes a flag (section 13, not built). The defaults, which are what every
    library does today:
    - a `Timestamp` or a `Duration` finer than a millisecond is cut to the millisecond. The flag's other
