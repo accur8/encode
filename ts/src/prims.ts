@@ -7,6 +7,9 @@
 //   Timestamp  Date, which is to the millisecond
 //   Duration   a number of milliseconds
 //   Json       Json: any JSON value, held as the value's text
+//   Date       PlainDate: a day from 0000-01-01 to 9999-12-31
+//   Time       PlainTime: a time of day to the millisecond
+//   Money      Money: an amount, a Num, and a currency's code
 
 /** EncodeError is every error of this library: a message that is refused, or a value a writer cannot write. The
  * message says where: the record, then the fields down to the value.
@@ -167,6 +170,179 @@ export function parseDuration(text: string): number {
   const millis = millisOf(parts[0]!, unit);
   if (millis === undefined) throw new EncodeError(`the Duration "${text}" is longer than a Duration holds`);
   return millis;
+}
+
+/** The first and the last Date, in days since 1970-01-01. */
+const MIN_DATE_DAYS = -719528; // 0000-01-01
+const MAX_DATE_DAYS = 2932896; // 9999-12-31
+
+/** The days since 1970-01-01 of a date of the calendar of today run back and forward without end. */
+function daysOfCivil(year: number, month: number, day: number): number {
+  const y = month <= 2 ? year - 1 : year;
+  const era = Math.floor(y / 400);
+  const yearOfEra = y - era * 400;
+  const dayOfYear = Math.floor((153 * (month > 2 ? month - 3 : month + 9) + 2) / 5) + day - 1;
+  return era * 146097 + yearOfEra * 365 + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100) + dayOfYear - 719468;
+}
+
+function daysInMonth(year: number, month: number): number {
+  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+/** PlainDate is a Date of the model: a day of the Gregorian calendar, from 0000-01-01 to 9999-12-31, with no time
+ * and no zone, held as the days since 1970-01-01. A PlainDate is made by of, ofDays or parse, which refuse any
+ * other day, so every PlainDate is one a reader takes.
+ */
+export class PlainDate {
+  private constructor(readonly days: number) {}
+
+  /** The Date a count of days after 1970-01-01 is, before it when the count is below zero. */
+  static ofDays(days: number): PlainDate {
+    if (!Number.isInteger(days) || days < MIN_DATE_DAYS || days > MAX_DATE_DAYS) throw new EncodeError(`the Date of ${days} days is outside the years 0000 to 9999`);
+    return new PlainDate(days);
+  }
+
+  /** The Date of a year, a month from 1 to 12 and a day of the month. A day the calendar does not have
+   * (2026-02-30), or a year outside 0000 to 9999, is refused.
+   */
+  static of(year: number, month: number, day: number): PlainDate {
+    if (!Number.isInteger(year) || !Number.isInteger(month) || !Number.isInteger(day) || year < 0 || year > 9999 || month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month))
+      throw new EncodeError(`the year ${year}, the month ${month} and the day ${day} are not a day from 0000-01-01 to 9999-12-31`);
+    return new PlainDate(daysOfCivil(year, month, day));
+  }
+
+  /** A Date as the JSON form writes one: 2026-10-26, four digits of year, two of month, two of day. */
+  static parse(text: string): PlainDate {
+    const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(text);
+    if (m !== null) {
+      const year = Number(m[1]);
+      const month = Number(m[2]);
+      const day = Number(m[3]);
+      if (month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month)) return new PlainDate(daysOfCivil(year, month, day));
+    }
+    throw new EncodeError(`a Date is written 2026-10-26, not "${text}"`);
+  }
+
+  /** The year, the month from 1 to 12, and the day of the month. */
+  get parts(): { year: number; month: number; day: number } {
+    const z = this.days + 719468;
+    const era = Math.floor(z / 146097);
+    const dayOfEra = z - era * 146097;
+    const yearOfEra = Math.floor((dayOfEra - Math.floor(dayOfEra / 1460) + Math.floor(dayOfEra / 36524) - Math.floor(dayOfEra / 146096)) / 365);
+    const dayOfYear = dayOfEra - (365 * yearOfEra + Math.floor(yearOfEra / 4) - Math.floor(yearOfEra / 100));
+    const mp = Math.floor((5 * dayOfYear + 2) / 153);
+    const month = mp < 10 ? mp + 3 : mp - 9;
+    return { year: yearOfEra + era * 400 + (month <= 2 ? 1 : 0), month, day: dayOfYear - Math.floor((153 * mp + 2) / 5) + 1 };
+  }
+
+  /** The Date as the JSON form writes it: 2026-10-26. */
+  toString(): string {
+    const { year, month, day } = this.parts;
+    return String(year).padStart(4, "0") + "-" + TWO_DIGITS[month]! + "-" + TWO_DIGITS[day]!;
+  }
+
+  equals(other: PlainDate): boolean {
+    return this.days === other.days;
+  }
+}
+
+/** The milliseconds of a day: a Time is less. */
+const DAY_MILLIS = 86400000;
+
+/** PlainTime is a Time of the model: a time of day to the millisecond, from 00:00:00.000 to 23:59:59.999, with no
+ * date and no zone, held as the milliseconds since midnight. A PlainTime is made by of, ofMillis or parse, which
+ * refuse any other.
+ */
+export class PlainTime {
+  private constructor(readonly millis: number) {}
+
+  /** The Time a count of milliseconds after midnight is: 0 to 86399999, and any other is refused. */
+  static ofMillis(millis: number): PlainTime {
+    if (!Number.isInteger(millis) || millis < 0 || millis >= DAY_MILLIS) throw new EncodeError(`the Time of ${millis} ms is not a time of day: a Time is 0 to 86399999 ms`);
+    return new PlainTime(millis);
+  }
+
+  /** The Time of an hour from 0 to 23, a minute and a second from 0 to 59, and a millisecond from 0 to 999. Any
+   * other is refused: a Time has no leap second.
+   */
+  static of(hour: number, minute: number, second: number, milli = 0): PlainTime {
+    const ok = [hour, minute, second, milli].every(Number.isInteger) && hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59 && second >= 0 && second <= 59 && milli >= 0 && milli <= 999;
+    if (!ok) throw new EncodeError(`the hour ${hour}, the minute ${minute}, the second ${second} and the millisecond ${milli} are not a time of day`);
+    return new PlainTime(((hour * 60 + minute) * 60 + second) * 1000 + milli);
+  }
+
+  /** A Time as the JSON form writes one: 14:30:00.000. The point and the fraction may be left out, and the
+   * fraction may have any number of digits: what is finer than a millisecond is dropped.
+   */
+  static parse(text: string): PlainTime {
+    const m = /^([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?$/.exec(text);
+    if (m !== null) {
+      const hour = Number(m[1]);
+      const minute = Number(m[2]);
+      const second = Number(m[3]);
+      const milli = m[4] === undefined ? 0 : Number((m[4] + "00").slice(0, 3));
+      if (hour <= 23 && minute <= 59 && second <= 59) return new PlainTime(((hour * 60 + minute) * 60 + second) * 1000 + milli);
+    }
+    throw new EncodeError(`a Time is written 14:30:00.000, not "${text}"`);
+  }
+
+  /** The hour from 0 to 23, the minute, the second and the millisecond. */
+  get parts(): { hour: number; minute: number; second: number; milli: number } {
+    const ms = this.millis;
+    return { hour: Math.floor(ms / 3600000), minute: Math.floor(ms / 60000) % 60, second: Math.floor(ms / 1000) % 60, milli: ms % 1000 };
+  }
+
+  /** The Time as the JSON form writes it: 14:30:00.000, three digits of milliseconds. */
+  toString(): string {
+    const { hour, minute, second, milli } = this.parts;
+    return TWO_DIGITS[hour]! + ":" + TWO_DIGITS[minute]! + ":" + TWO_DIGITS[second]! + "." + String(milli).padStart(3, "0");
+  }
+
+  equals(other: PlainTime): boolean {
+    return this.millis === other.millis;
+  }
+}
+
+/** Whether code is a currency's code as a Money holds one: three upper-case letters, A to Z. */
+export function isCurrency(code: string): boolean {
+  return /^[A-Z]{3}$/.test(code);
+}
+
+/** Money is an amount in a currency. The amount is a Num, whose scale is held as a Num's is. The currency is a code
+ * of three upper-case letters, A to Z, like USD: the form of an ISO 4217 code, which is not checked against the
+ * list. A Money with any other currency is refused when it is made.
+ */
+export class Money {
+  constructor(readonly amount: Num, readonly currency: string) {
+    if (!isCurrency(currency)) throw new EncodeError(`the currency "${currency}" is not three upper-case letters, like USD`);
+  }
+
+  /** A Money as the JSON form writes one: an amount, one space, and the currency's code, like "12.50 USD". The
+   * amount is read as a Num in JSON is, in either notation.
+   */
+  static parse(text: string): Money {
+    const parts = text.split(" ");
+    if (parts.length !== 2) throw new EncodeError(`a Money is an amount, a space and a currency code, like "12.50 USD", not "${text}"`);
+    if (!isNum(parts[0]!)) throw new EncodeError(`the Money "${text}": the amount "${parts[0]}" is not a number`);
+    if (!isCurrency(parts[1]!)) throw new EncodeError(`the Money "${text}": the currency "${parts[1]}" is not three upper-case letters, like USD`);
+    let amount: Num;
+    try {
+      amount = Num.parse(parts[0]!);
+    } catch (e) {
+      throw e instanceof EncodeError ? new EncodeError(`the Money "${text}": ${e.message}`) : e;
+    }
+    return new Money(amount, parts[1]!);
+  }
+
+  /** The Money as the JSON form writes it: the amount as a Num is written, a space, the currency: "12.50 USD". */
+  toString(): string {
+    return this.amount.toString() + " " + this.currency;
+  }
+
+  equals(other: Money): boolean {
+    return this.amount.equals(other.amount) && this.currency === other.currency;
+  }
 }
 
 /** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */

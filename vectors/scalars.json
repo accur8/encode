@@ -65,5 +65,121 @@
       {"json": "12.5", "at": ""},
       {"json": 1e2147483649, "at": ""}
     ]
+  },
+  {
+    "about": "a Date: days since 1970-01-01, from 0000-01-01 to 9999-12-31",
+    "descriptor": {"types": [], "root": "Date"},
+    "text": "date",
+    "hash": "0e87632cd46bd4907c516317eb6d81fe0f921a23c7643018f21292894b470681",
+    "values": [
+      {"json": "2026-10-26", "msgpack": "cd5110"},
+      {"json": "1970-01-01", "msgpack": "00"},
+      {"json": "1969-12-31", "msgpack": "ff"},
+      {"json": "2024-02-29", "msgpack": "cd4d46"},
+      {"json": "0000-01-01", "msgpack": "d2fff50558"},
+      {"json": "9999-12-31", "msgpack": "ce002cc0a0"}
+    ],
+    "refused": [
+      {"msgpack": "d2fff50557", "at": ""},
+      {"msgpack": "ce002cc0a1", "at": ""},
+      {"msgpack": "aa323032362d31302d3236", "at": ""},
+      {"json": "2026-02-30", "at": ""},
+      {"json": "2025-02-29", "at": ""},
+      {"json": "2026-13-01", "at": ""},
+      {"json": "2026-1-5", "at": ""},
+      {"json": "10000-01-01", "at": ""},
+      {"json": "+2026-10-26", "at": ""},
+      {"json": " 2026-10-26", "at": ""},
+      {"json": "2026-10-26T00:00:00Z", "at": ""},
+      {"json": 20387, "at": ""}
+    ]
+  },
+  {
+    "about": "a Time: milliseconds since midnight; a reader takes the seconds with no fraction, or a finer one, which it cuts",
+    "descriptor": {"types": [], "root": "Time"},
+    "text": "time",
+    "hash": "336074805fc853987abe6f7fe3ad97a6a6f3077a16391fec744f671a015fbd7e",
+    "values": [
+      {"json": "14:30:00.000", "msgpack": "ce031c8240", "reads": ["14:30:00", "14:30:00.0", "14:30:00.0009"]},
+      {"json": "00:00:00.000", "msgpack": "00"},
+      {"json": "00:00:00.120", "msgpack": "78", "reads": ["00:00:00.12", "00:00:00.1209"]},
+      {"json": "23:59:59.999", "msgpack": "ce05265bff", "reads": ["23:59:59.9999999"]}
+    ],
+    "refused": [
+      {"msgpack": "ff", "at": ""},
+      {"msgpack": "ce05265c00", "at": ""},
+      {"json": "24:00:00.000", "at": ""},
+      {"json": "14:60:00.000", "at": ""},
+      {"json": "14:30:60.000", "at": ""},
+      {"json": "14:30", "at": ""},
+      {"json": "2:30:00", "at": ""},
+      {"json": "14:30:00.", "at": ""},
+      {"json": "14:30:00Z", "at": ""},
+      {"json": "14:30:00.000+02:00", "at": ""},
+      {"json": 52200000, "at": ""}
+    ]
+  },
+  {
+    "about": "a Money: the amount's coefficient and scale, as a Num's, and the currency's code",
+    "descriptor": {"types": [], "root": "Money"},
+    "text": "money",
+    "hash": "8d2ac8b58ead9744d77286de9b0bcb7a894f238c3149fc9f3b1e3caff36330fe",
+    "values": [
+      {"json": "12.50 USD", "msgpack": "93cd04e202a3555344", "reads": ["1250E-2 USD", "1.250E+1 USD"]},
+      {"json": "-0.001 EUR", "msgpack": "93ff03a3455552"},
+      {"json": "1E+3 JPY", "msgpack": "9301fda34a5059", "reads": ["1e3 JPY"]},
+      {"json": "0 CHF", "msgpack": "930000a3434846"},
+      {"json": "9223372036854775808 USD", "msgpack": "93c40900800000000000000000a3555344"}
+    ],
+    "refused": [
+      {"msgpack": "92cd04e202", "at": ""},
+      {"msgpack": "93cd04e202a3757364", "at": ""},
+      {"msgpack": "93cd04e202a25553", "at": ""},
+      {"msgpack": "93cd04e20205", "at": ""},
+      {"msgpack": "93c4010500a3555344", "at": ""},
+      {"json": "12.50 usd", "at": ""},
+      {"json": "12.50 US", "at": ""},
+      {"json": "12.50USD", "at": ""},
+      {"json": "12.50  USD", "at": ""},
+      {"json": " 12.50 USD", "at": ""},
+      {"json": "12.50\tUSD", "at": ""},
+      {"json": "$12.50 USD", "at": ""},
+      {"json": "+12.50 USD", "at": ""},
+      {"json": "12.50", "at": ""},
+      {"json": "USD 12.50", "at": ""},
+      {"json": 12.5, "at": ""},
+      {"json": "1E+2147483649 USD", "at": ""}
+    ]
+  },
+  {
+    "about": "a Date, a Time and a Money as fields: a nullable Time, a Money with a default, and a union of a Date and a Time, each member named by its word",
+    "descriptor": {
+      "types": [
+        {"name": "Dated", "is": {"case": "Record", "fields": [
+          {"name": "day", "type": "Date", "default": null},
+          {"name": "at", "type": {"case": "Union", "members": ["Time", "Null"]}, "default": null},
+          {"name": "price", "type": "Money", "default": {"value": "0 USD"}},
+          {"name": "when", "type": {"case": "Union", "members": ["Time", "Date"]}, "default": null}
+        ]}}
+      ],
+      "root": {"case": "Named", "name": "Dated"}
+    },
+    "text": "record{at:time|null,day:date,price?:money,when:date|time}",
+    "hash": "67d5649fea741b1aedc6c26a887458c893e3a79333bde9b41dcb08894cb139db",
+    "values": [
+      {"json": {"day": "2026-10-26", "at": "14:30:00.000", "price": "12.50 USD", "when": {"Time": "00:00:00.120"}},
+       "msgpack": "94ce031c8240cd511093cd04e202a3555344920178"},
+      {"json": {"day": "1969-12-31", "at": null, "price": "0 USD", "when": {"Date": "9999-12-31"}},
+       "msgpack": "94c0ff930000a35553449200ce002cc0a0",
+       "reads": [{"when": {"date": "9999-12-31"}, "DAY": "1969-12-31"}]}
+    ],
+    "refused": [
+      {"json": {"day": "2026-13-01", "at": null, "when": {"Date": "2026-10-26"}}, "at": "Dated.day"},
+      {"json": {"day": "2026-10-26", "at": "14:30", "when": {"Date": "2026-10-26"}}, "at": "Dated.at"},
+      {"json": {"day": "2026-10-26", "at": null, "price": "12.50 usd", "when": {"Date": "2026-10-26"}}, "at": "Dated.price"},
+      {"json": {"day": "2026-10-26", "at": null, "when": {"Money": "12.50 USD"}}, "at": "Dated.when"},
+      {"msgpack": "94ce05265c00cd5110c0920078", "at": "Dated.at"},
+      {"msgpack": "94c0cd511093cd04e202a3757364920078", "at": "Dated.price"}
+    ]
   }
 ]

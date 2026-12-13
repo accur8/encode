@@ -90,7 +90,7 @@ class VectorsTest extends munit.FunSuite {
   }
 
   test("the type Descriptor describes itself, with the hash the Go library has") {
-    assertEquals(DescriptorMessage.schema.hashHex, "c461434f09817eabdbed3984030ec90dd223cd22eea7d574a39d5bdfe8c8f769")
+    assertEquals(DescriptorMessage.schema.hashHex, "ad13d8275ff416ce3eaa50b7ce739fdda3e6a5948874587f15f28cf7ff033782")
     val d = DescriptorMessage.ofDescriptor
     assertEquals(DescriptorMessage.readJson(DescriptorMessage.json(d)), d)
     assertEquals(DescriptorMessage.read(DescriptorMessage.msgpack(d)), d)

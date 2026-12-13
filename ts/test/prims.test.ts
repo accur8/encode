@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EncodeError, JsonReader, JsonWriter, Num, Reader, Writer, base64, durationText, isJson, parseDuration, parseTimestamp, timestampText, unbase64 } from "../src/index.js";
+import { EncodeError, JsonReader, JsonWriter, Money, Num, PlainDate, PlainTime, Reader, Writer, base64, durationText, isJson, parseDuration, parseTimestamp, timestampText, unbase64 } from "../src/index.js";
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -241,4 +241,37 @@ test("what is and is not JSON", () => {
   for (const text of ["", "[1,]", '{"a":1,}', "{a:1}", "01", "1.", "[1 2]", '"a', "nul", "[1]]", '{"a"}', '"\\x"', "1 2", "-"]) assert.ok(!isJson(text), text);
   // nesting is not held on the call stack
   assert.ok(isJson("[".repeat(100000) + "]".repeat(100000)));
+});
+
+test("every Date from 0000-01-01 to 9999-12-31 is written as text and read back; the days either side are refused", () => {
+  for (let days = -719528; days <= 2932896; days++) {
+    const d = PlainDate.ofDays(days);
+    const back = PlainDate.parse(d.toString());
+    if (back.days !== days) assert.fail(`${days} days is ${d}, read back as ${back.days} days`);
+    const { year, month, day } = d.parts;
+    if (PlainDate.of(year, month, day).days !== days) assert.fail(`${d}: of(${year}, ${month}, ${day})`);
+  }
+  assert.equal(PlainDate.ofDays(-719528).toString(), "0000-01-01");
+  assert.equal(PlainDate.ofDays(2932896).toString(), "9999-12-31");
+  assert.throws(() => PlainDate.ofDays(-719529), (e: Error) => e instanceof EncodeError && e.message.includes("outside the years 0000 to 9999"));
+  assert.throws(() => PlainDate.ofDays(2932897), (e: Error) => e instanceof EncodeError && e.message.includes("outside the years 0000 to 9999"));
+  for (const [y, m, d] of [[2026, 2, 29], [1900, 2, 29], [2026, 4, 31], [-1, 1, 1], [10000, 1, 1], [2026, 0, 1], [2026, 1, 0]] as const)
+    assert.throws(() => PlainDate.of(y, m, d), (e: Error) => e instanceof EncodeError && e.message.includes("are not a day"));
+  assert.equal(PlainDate.of(2000, 2, 29).toString(), "2000-02-29");
+});
+
+test("a Time's parts, and the refusal of a part out of its range", () => {
+  const t = PlainTime.of(23, 59, 59, 999);
+  assert.equal(t.millis, 86399999);
+  assert.equal(t.toString(), "23:59:59.999");
+  assert.deepEqual(t.parts, { hour: 23, minute: 59, second: 59, milli: 999 });
+  for (const [h, m, s, ms] of [[24, 0, 0, 0], [0, 60, 0, 0], [0, 0, 60, 0], [0, 0, 0, 1000], [-1, 0, 0, 0]] as const)
+    assert.throws(() => PlainTime.of(h, m, s, ms), (e: Error) => e instanceof EncodeError && e.message.includes("are not a time of day"));
+});
+
+test("a Money is made only with a currency of three upper-case letters, and its text keeps the amount's scale", () => {
+  assert.throws(() => new Money(Num.parse("12.50"), "usd"), (e: Error) => e instanceof EncodeError && e.message.includes("is not three upper-case letters"));
+  assert.throws(() => new Money(Num.parse("12.50"), ""), (e: Error) => e instanceof EncodeError && e.message.includes("is not three upper-case letters"));
+  for (const [text, want] of [["12.50 USD", "12.50 USD"], ["1e3 JPY", "1E+3 JPY"], ["-0.0000001 EUR", "-1E-7 EUR"], ["1250E-2 USD", "12.50 USD"]])
+    assert.equal(Money.parse(text!).toString(), want);
 });

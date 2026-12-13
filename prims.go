@@ -12,7 +12,7 @@ import (
 	"github.com/accur8/encode/num"
 )
 
-// The four types of the model that are not a type of the Go language. A generated package names each through
+// The seven types of the model that are not a type of the Go language. A generated package names each through
 // this one (spec/README.md, sections 3 and 4):
 //
 //	Num        a decimal, exact. JSON: a number, every digit written. msgpack: an array of the coefficient
@@ -22,6 +22,11 @@ import (
 //	Duration   to the millisecond. JSON: text, an amount and a unit ("5 m", "165.1 s"), read as text or as a
 //	           number of milliseconds. msgpack: milliseconds, an int.
 //	Json       any JSON value. JSON: the value in place. msgpack: the JSON text.
+//	Date       a day, from 0000-01-01 to 9999-12-31. JSON: "2026-10-26". msgpack: days since 1970-01-01, an int.
+//	Time       a time of day to the millisecond. JSON: "14:30:00.000". msgpack: milliseconds since midnight,
+//	           an int.
+//	Money      an amount and a currency. JSON: "12.50 USD". msgpack: an array of the coefficient, the scale and
+//	           the currency.
 //
 // A Timestamp and a Duration are held to the millisecond: a finer part of a Go value is dropped when the value
 // is written.
@@ -194,6 +199,214 @@ func ParseDuration(text string) (Duration, error) {
 	return time.Duration(millis) * time.Millisecond, nil
 }
 
+// Date is a day of the Gregorian calendar, from 0000-01-01 to 9999-12-31: the days a year of four digits writes.
+// A Date is made by DateOf, DateOfDays or ParseDate, which refuse any other, so every Date is one a reader takes.
+// The zero Date is 1970-01-01.
+type Date struct{ days int32 }
+
+// The first and the last Date, in days since 1970-01-01.
+const (
+	minDateDays = -719528 // 0000-01-01
+	maxDateDays = 2932896 // 9999-12-31
+)
+
+// DateOf is the Date of a year, a month from 1 to 12 and a day of the month. A day the calendar does not have
+// (2026-02-30), or a year outside 0000 to 9999, is refused.
+func DateOf(year, month, day int) (Date, error) {
+	if year >= 0 && year <= 9999 && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+		t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+		if t.Day() == day {
+			return Date{days: int32(t.Unix() / 86400)}, nil
+		}
+	}
+	return Date{}, fmt.Errorf("the year %d, the month %d and the day %d are not a day from 0000-01-01 to 9999-12-31", year, month, day)
+}
+
+// DateOfDays is the Date a count of days after 1970-01-01 is, before it when the count is below zero. A count
+// outside the years 0000 to 9999 is refused.
+func DateOfDays(days int64) (Date, error) {
+	if days < minDateDays || days > maxDateDays {
+		return Date{}, fmt.Errorf("the Date of %d days is outside the years 0000 to 9999", days)
+	}
+	return Date{days: int32(days)}, nil
+}
+
+// Days is the count of days from 1970-01-01 to d, below zero before it.
+func (d Date) Days() int64 { return int64(d.days) }
+
+// YearMonthDay is d's year, month from 1 to 12, and day of the month.
+func (d Date) YearMonthDay() (year, month, day int) {
+	t := time.Unix(int64(d.days)*86400, 0).UTC()
+	return t.Year(), int(t.Month()), t.Day()
+}
+
+// String is d as the JSON form writes it: 2026-10-26.
+func (d Date) String() string {
+	y, m, day := d.YearMonthDay()
+	return fmt.Sprintf("%04d-%02d-%02d", y, m, day)
+}
+
+// ParseDate reads a Date as the JSON form writes one: 2026-10-26, four digits of year, two of month, two of day.
+func ParseDate(text string) (Date, error) {
+	if len(text) == 10 && text[4] == '-' && text[7] == '-' {
+		y, okY := digitsOf(text[0:4])
+		m, okM := digitsOf(text[5:7])
+		day, okD := digitsOf(text[8:10])
+		if okY && okM && okD {
+			if d, err := DateOf(y, m, day); err == nil {
+				return d, nil
+			}
+		}
+	}
+	return Date{}, fmt.Errorf("a Date is written 2026-10-26, not %q", text)
+}
+
+// MustDate is the Date a generated default writes: the text is a Date of the model.
+func MustDate(text string) Date {
+	d, err := ParseDate(text)
+	if err != nil {
+		panic(err)
+	}
+	return d
+}
+
+// digitsOf is the number a run of ASCII digits writes; false when the text is empty or holds anything else.
+func digitsOf(text string) (int, bool) {
+	n := 0
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return 0, false
+		}
+		n = n*10 + int(text[i]-'0')
+	}
+	return n, len(text) > 0
+}
+
+// Time is a time of day to the millisecond, from 00:00:00.000 to 23:59:59.999, with no date and no zone. A Time
+// is made by TimeOf, TimeOfMillis or ParseTime, which refuse any other. The zero Time is midnight.
+type Time struct{ millis int32 }
+
+// dayMillis is the milliseconds of a day: a Time is less.
+const dayMillis = 86400000
+
+// TimeOf is the Time of an hour from 0 to 23, a minute and a second from 0 to 59, and a millisecond from 0 to
+// 999. Any other is refused: a Time has no leap second.
+func TimeOf(hour, minute, second, millis int) (Time, error) {
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 || millis < 0 || millis > 999 {
+		return Time{}, fmt.Errorf("the hour %d, the minute %d, the second %d and the millisecond %d are not a time of day", hour, minute, second, millis)
+	}
+	return Time{millis: int32(((hour*60+minute)*60+second)*1000 + millis)}, nil
+}
+
+// TimeOfMillis is the Time a count of milliseconds after midnight is. A count from 0 to 86399999 is a Time, and
+// any other is refused.
+func TimeOfMillis(millis int64) (Time, error) {
+	if millis < 0 || millis >= dayMillis {
+		return Time{}, fmt.Errorf("the Time of %d ms is not a time of day: a Time is 0 to 86399999 ms", millis)
+	}
+	return Time{millis: int32(millis)}, nil
+}
+
+// Millis is the count of milliseconds from midnight to t.
+func (t Time) Millis() int64 { return int64(t.millis) }
+
+// Clock is t's hour from 0 to 23, minute, second and millisecond.
+func (t Time) Clock() (hour, minute, second, millis int) {
+	ms := int(t.millis)
+	return ms / 3600000, ms / 60000 % 60, ms / 1000 % 60, ms % 1000
+}
+
+// String is t as the JSON form writes it: 14:30:00.000, three digits of milliseconds.
+func (t Time) String() string {
+	h, m, s, ms := t.Clock()
+	return fmt.Sprintf("%02d:%02d:%02d.%03d", h, m, s, ms)
+}
+
+// ParseTime reads a Time as the JSON form writes one: 14:30:00.000. The point and the fraction may be left
+// out, and the fraction may have any number of digits: what is finer than a millisecond is dropped.
+func ParseTime(text string) (Time, error) {
+	if len(text) >= 8 && text[2] == ':' && text[5] == ':' && (len(text) == 8 || (len(text) > 9 && text[8] == '.')) {
+		h, okH := digitsOf(text[0:2])
+		m, okM := digitsOf(text[3:5])
+		s, okS := digitsOf(text[6:8])
+		ms, okF := 0, true
+		if len(text) > 8 {
+			fraction := text[9:]
+			if _, okF = digitsOf(fraction); okF {
+				ms, _ = digitsOf((fraction + "00")[:3])
+			}
+		}
+		if okH && okM && okS && okF {
+			if t, err := TimeOf(h, m, s, ms); err == nil {
+				return t, nil
+			}
+		}
+	}
+	return Time{}, fmt.Errorf("a Time is written 14:30:00.000, not %q", text)
+}
+
+// MustTime is the Time a generated default writes: the text is a Time of the model.
+func MustTime(text string) Time {
+	t, err := ParseTime(text)
+	if err != nil {
+		panic(err)
+	}
+	return t
+}
+
+// Money is an amount in a currency. The amount is a Num, whose scale is held as a Num's is. The currency is a
+// code of three upper-case letters, A to Z, like USD: the form of an ISO 4217 code, which is not checked against
+// the list. Make a Money with its currency: the zero Money has none, and a reader refuses a Money with none.
+type Money struct {
+	Amount   Num
+	Currency string
+}
+
+// IsCurrency says whether code is a currency's code as a Money holds one: three upper-case letters, A to Z.
+func IsCurrency(code string) bool {
+	if len(code) != 3 {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if code[i] < 'A' || code[i] > 'Z' {
+			return false
+		}
+	}
+	return true
+}
+
+// String is m as the JSON form writes it: the amount as a Num is written, a space, the currency: "12.50 USD".
+func (m Money) String() string { return string(AppendJSONNum(nil, m.Amount)) + " " + m.Currency }
+
+// ParseMoney reads a Money as the JSON form writes one: an amount, one space, and the currency's code, like
+// "12.50 USD". The amount is read as a Num in JSON is, in either notation.
+func ParseMoney(text string) (Money, error) {
+	parts := strings.Split(text, " ")
+	if len(parts) != 2 {
+		return Money{}, fmt.Errorf("a Money is an amount, a space and a currency code, like \"12.50 USD\", not %q", text)
+	}
+	if !IsNum(parts[0]) {
+		return Money{}, fmt.Errorf("the Money %q: the amount %q is not a number", text, parts[0])
+	}
+	if !IsCurrency(parts[1]) {
+		return Money{}, fmt.Errorf("the Money %q: the currency %q is not three upper-case letters, like USD", text, parts[1])
+	}
+	amount, err := ParseNum(parts[0])
+	if err != nil {
+		return Money{}, fmt.Errorf("the Money %q: %v", text, err)
+	}
+	return Money{Amount: amount, Currency: parts[1]}, nil
+}
+
+// MustMoney is the Money a generated default writes: the text is a Money of the model.
+func MustMoney(text string) Money {
+	m, err := ParseMoney(text)
+	if err != nil {
+		panic(err)
+	}
+	return m
+}
+
 const maxDuration = time.Duration(1<<63 - 1)
 
 // maxMillis is the longest Duration in milliseconds, in every library.
@@ -207,7 +420,11 @@ const timestampText = "2006-01-02T15:04:05.000Z"
 // an int64 holds the coefficient, else a bin: the coefficient in two's complement, the high byte first, in
 // the fewest bytes.
 func AppendNum(b []byte, n Num) []byte {
-	b = AppendArrayLen(b, 2)
+	return appendCoefficientScale(AppendArrayLen(b, 2), n)
+}
+
+// appendCoefficientScale writes a Num's coefficient and scale, the two values of a Num's array.
+func appendCoefficientScale(b []byte, n Num) []byte {
 	if c, small := n.Coeff64(); small {
 		b = AppendInt(b, c)
 	} else if c := n.BigCoeff(); c.IsInt64() {
@@ -237,8 +454,14 @@ func (r *Reader) Num() (Num, error) {
 	if count != 2 {
 		return Num{}, fmt.Errorf("the array of %d at byte %d is not a Num: a Num is the coefficient and the scale", count, at)
 	}
+	return r.coefficientScale(at, "Num")
+}
+
+// coefficientScale reads a Num's coefficient and scale, the two values of a Num's array that starts at byte at.
+func (r *Reader) coefficientScale(at int, what string) (Num, error) {
 	var small int64
 	var large *big.Int
+	var err error
 	if r.i < len(r.b) && r.b[r.i] >= 0xc4 && r.b[r.i] <= 0xc6 {
 		start := r.i
 		n, err := r.length(1<<(r.b[r.i]-0xc4), "bytes")
@@ -251,7 +474,7 @@ func (r *Reader) Num() (Num, error) {
 		}
 		// Nine bytes or more in the fewest bytes is a coefficient no int64 holds: one number has one form.
 		if n < 9 || (raw[0] == 0x00 && raw[1] < 0x80) || (raw[0] == 0xff && raw[1] >= 0x80) {
-			return Num{}, fmt.Errorf("the %d bytes at byte %d are not a Num's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes", n, start)
+			return Num{}, fmt.Errorf("the %d bytes at byte %d are not a %s's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes", n, start, what)
 		}
 		large = new(big.Int).SetBytes(raw)
 		if raw[0] >= 0x80 {
@@ -265,7 +488,7 @@ func (r *Reader) Num() (Num, error) {
 		return Num{}, err
 	}
 	if scale > math.MaxInt32 || scale < math.MinInt32 {
-		return Num{}, fmt.Errorf("the Num at byte %d: the scale %d is past what a scale holds, 32 bits", at, scale)
+		return Num{}, fmt.Errorf("the %s at byte %d: the scale %d is past what a scale holds, 32 bits", what, at, scale)
 	}
 	if large == nil {
 		return num.New(small, int32(scale)), nil
@@ -296,6 +519,68 @@ func (r *Reader) Duration() (Duration, error) {
 		return 0, fmt.Errorf("the Duration of %d ms at byte %d is longer than a Duration holds", millis, at)
 	}
 	return time.Duration(millis) * time.Millisecond, nil
+}
+
+// AppendDate writes the Date as an int: days since 1970-01-01.
+func AppendDate(b []byte, d Date) []byte { return AppendInt(b, int64(d.days)) }
+
+// Date reads a count of days since 1970-01-01. A count outside the years 0000 to 9999 is refused.
+func (r *Reader) Date() (Date, error) {
+	at := r.i
+	days, err := r.Int()
+	if err != nil {
+		return Date{}, err
+	}
+	if days < minDateDays || days > maxDateDays {
+		return Date{}, fmt.Errorf("the Date of %d days at byte %d is outside the years 0000 to 9999", days, at)
+	}
+	return Date{days: int32(days)}, nil
+}
+
+// AppendTime writes the Time as an int: milliseconds since midnight.
+func AppendTime(b []byte, t Time) []byte { return AppendInt(b, int64(t.millis)) }
+
+// Time reads a count of milliseconds since midnight. A count that is not 0 to 86399999 is refused.
+func (r *Reader) Time() (Time, error) {
+	at := r.i
+	millis, err := r.Int()
+	if err != nil {
+		return Time{}, err
+	}
+	if millis < 0 || millis >= dayMillis {
+		return Time{}, fmt.Errorf("the Time of %d ms at byte %d is not a time of day: a Time is 0 to 86399999 ms", millis, at)
+	}
+	return Time{millis: int32(millis)}, nil
+}
+
+// AppendMoney writes the Money as an array of three: the amount's coefficient and scale, as a Num writes them,
+// then the currency, a str.
+func AppendMoney(b []byte, m Money) []byte {
+	return AppendStr(appendCoefficientScale(AppendArrayLen(b, 3), m.Amount), m.Currency)
+}
+
+func (r *Reader) Money() (Money, error) {
+	at := r.i
+	count, err := r.ArrayLen()
+	if err != nil {
+		return Money{}, r.not("a Money: an array of the coefficient, the scale and the currency")
+	}
+	if count != 3 {
+		return Money{}, fmt.Errorf("the array of %d at byte %d is not a Money: a Money is the coefficient, the scale and the currency", count, at)
+	}
+	amount, err := r.coefficientScale(at, "Money")
+	if err != nil {
+		return Money{}, err
+	}
+	codeAt := r.i
+	code, err := r.Str()
+	if err != nil {
+		return Money{}, err
+	}
+	if !IsCurrency(code) {
+		return Money{}, fmt.Errorf("the currency %q at byte %d is not three upper-case letters, like USD", code, codeAt)
+	}
+	return Money{Amount: amount, Currency: code}, nil
 }
 
 // AppendJson writes the JSON text. A Json that holds nothing is null.
@@ -414,6 +699,57 @@ func (r *JSONReader) Duration() (Duration, error) {
 		return 0, fmt.Errorf("the number %s at byte %d is not a number of milliseconds a Duration holds", text, at)
 	}
 	return time.Duration(millis) * time.Millisecond, nil
+}
+
+// AppendJSONDate writes the Date as text: "2026-10-26".
+func AppendJSONDate(b []byte, d Date) []byte { return AppendJSONStr(b, d.String()) }
+
+func (r *JSONReader) Date() (Date, error) {
+	r.space()
+	at := r.i
+	text, err := r.text("a Date, as text")
+	if err != nil {
+		return Date{}, err
+	}
+	d, err := ParseDate(string(text))
+	if err != nil {
+		return Date{}, fmt.Errorf("%v at byte %d", err, at)
+	}
+	return d, nil
+}
+
+// AppendJSONTime writes the Time as text: "14:30:00.000".
+func AppendJSONTime(b []byte, t Time) []byte { return AppendJSONStr(b, t.String()) }
+
+func (r *JSONReader) Time() (Time, error) {
+	r.space()
+	at := r.i
+	text, err := r.text("a Time, as text")
+	if err != nil {
+		return Time{}, err
+	}
+	t, err := ParseTime(string(text))
+	if err != nil {
+		return Time{}, fmt.Errorf("%v at byte %d", err, at)
+	}
+	return t, nil
+}
+
+// AppendJSONMoney writes the Money as text: the amount as a Num is written, a space, the currency: "12.50 USD".
+func AppendJSONMoney(b []byte, m Money) []byte { return AppendJSONStr(b, m.String()) }
+
+func (r *JSONReader) Money() (Money, error) {
+	r.space()
+	at := r.i
+	text, err := r.text("a Money, as text")
+	if err != nil {
+		return Money{}, err
+	}
+	m, err := ParseMoney(string(text))
+	if err != nil {
+		return Money{}, fmt.Errorf("%v at byte %d", err, at)
+	}
+	return m, nil
 }
 
 // AppendJSONJson writes the value in place. A Json that holds nothing is null.

@@ -55,6 +55,9 @@ const (
 	TTimestamp
 	TDuration
 	TJson
+	TDate
+	TTime
+	TMoney
 	TNull
 	TList
 	TMap
@@ -62,9 +65,9 @@ const (
 	TNamed
 )
 
-// typeWords are a TypeKind's name in a descriptor, in the order of the kinds. The first eight in lower case are
+// typeWords are a TypeKind's name in a descriptor, in the order of the kinds. The first eleven in lower case are
 // the kind's canonical text.
-var typeWords = []string{"Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Null", "List", "Map", "Union", "Named"}
+var typeWords = []string{"Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Date", "Time", "Money", "Null", "List", "Map", "Union", "Named"}
 
 // Type is a type where a type is used. Of: a list's element. Key and Value: a map's. Members: a union's.
 // Name: the Declared a TNamed names.
@@ -229,7 +232,7 @@ func Compile(d *Descriptor) (*Schema, error) {
 
 func (c *compiler) compile(t *Type) (*node, error) {
 	switch t.Kind {
-	case TStr, TInt, TNum, TBool, TBytes, TTimestamp, TDuration, TJson:
+	case TStr, TInt, TNum, TBool, TBytes, TTimestamp, TDuration, TJson, TDate, TTime, TMoney:
 		return &node{kind: nPrim, prim: t.Kind, name: typeWords[t.Kind]}, nil
 	case TNull:
 		return nil, fmt.Errorf("Null is a type only as a member of a union")

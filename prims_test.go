@@ -129,3 +129,76 @@ func TestFinerThanMillisecond(t *testing.T) {
 		}
 	}
 }
+
+// TestDateRange: every day from 0000-01-01 to 9999-12-31 is written as text and read back as itself, and the
+// days either side are refused.
+func TestDateRange(t *testing.T) {
+	for days := int64(minDateDays); days <= maxDateDays; days++ {
+		d, err := DateOfDays(days)
+		if err != nil {
+			t.Fatalf("%d days: %v", days, err)
+		}
+		back, err := ParseDate(d.String())
+		if err != nil || back != d {
+			t.Fatalf("%d days is %s, read back as %d days, %v", days, d, back.Days(), err)
+		}
+		y, m, day := d.YearMonthDay()
+		if again, err := DateOf(y, m, day); err != nil || again != d {
+			t.Fatalf("%s: DateOf(%d, %d, %d) is %s, %v", d, y, m, day, again, err)
+		}
+	}
+	for _, days := range []int64{minDateDays - 1, maxDateDays + 1} {
+		if _, err := DateOfDays(days); err == nil {
+			t.Errorf("%d days is a Date", days)
+		}
+	}
+	if first, _ := DateOfDays(minDateDays); first.String() != "0000-01-01" {
+		t.Errorf("the first Date is %s", first)
+	}
+	if last, _ := DateOfDays(maxDateDays); last.String() != "9999-12-31" {
+		t.Errorf("the last Date is %s", last)
+	}
+	if (Date{}).String() != "1970-01-01" {
+		t.Errorf("the zero Date is %s", Date{})
+	}
+	for _, ymd := range [][3]int{{2026, 2, 29}, {1900, 2, 29}, {2026, 4, 31}, {-1, 1, 1}, {10000, 1, 1}, {2026, 0, 1}, {2026, 1, 0}} {
+		if d, err := DateOf(ymd[0], ymd[1], ymd[2]); err == nil {
+			t.Errorf("DateOf%v is %s", ymd, d)
+		}
+	}
+	if d, err := DateOf(2000, 2, 29); err != nil || d.String() != "2000-02-29" {
+		t.Errorf("DateOf(2000, 2, 29) is %s, %v", d, err)
+	}
+}
+
+// TestTimeOf: a Time's parts, and the refusal of a part out of its range.
+func TestTimeOf(t *testing.T) {
+	tm, err := TimeOf(23, 59, 59, 999)
+	if err != nil || tm.Millis() != 86399999 || tm.String() != "23:59:59.999" {
+		t.Errorf("TimeOf(23, 59, 59, 999) is %s (%d ms), %v", tm, tm.Millis(), err)
+	}
+	if h, m, s, ms := tm.Clock(); h != 23 || m != 59 || s != 59 || ms != 999 {
+		t.Errorf("the clock of %s is %d %d %d %d", tm, h, m, s, ms)
+	}
+	for _, parts := range [][4]int{{24, 0, 0, 0}, {0, 60, 0, 0}, {0, 0, 60, 0}, {0, 0, 0, 1000}, {-1, 0, 0, 0}} {
+		if tm, err := TimeOf(parts[0], parts[1], parts[2], parts[3]); err == nil {
+			t.Errorf("TimeOf%v is %s", parts, tm)
+		}
+	}
+	if (Time{}).String() != "00:00:00.000" {
+		t.Errorf("the zero Time is %s", Time{})
+	}
+}
+
+// TestMoneyText: a Money's text keeps the amount's scale, in Num's notation.
+func TestMoneyText(t *testing.T) {
+	for text, want := range map[string]string{"12.50 USD": "12.50 USD", "1e3 JPY": "1E+3 JPY", "-0.0000001 EUR": "-1E-7 EUR", "1250E-2 USD": "12.50 USD"} {
+		m, err := ParseMoney(text)
+		if err != nil || m.String() != want {
+			t.Errorf("%q is %q, %v; want %q", text, m.String(), err, want)
+		}
+	}
+	if MustMoney("12.50 USD").Amount.Scale() != 2 {
+		t.Errorf("the scale of 12.50 is not held")
+	}
+}

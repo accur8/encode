@@ -2,7 +2,7 @@ package a8.encode
 
 import java.math.BigDecimal
 import java.nio.charset.StandardCharsets
-import java.time.{Duration, Instant}
+import java.time.{Duration, Instant, LocalDate, LocalTime}
 
 /** The JSON form of a value (spec/README.md, section 4), which a codec writes and reads beside the msgpack form.
   * JSON is the form a person reads and a caller that is not generated from the model writes:
@@ -72,6 +72,15 @@ final class JsonWriter(val buf: Buf = new Buf) {
   def timestamp(t: Instant): Unit = { buf.put('"'); Prims.putTimestamp(buf, t); buf.put('"') }
 
   def duration(d: Duration): Unit = str(Prims.durationText(d))
+
+  /** The Date as text: "2026-10-26". A Date outside the years 0000 to 9999 is refused. */
+  def date(d: LocalDate): Unit = str(Prims.dateText(d))
+
+  /** The Time as text: "14:30:00.000". */
+  def time(t: LocalTime): Unit = str(Prims.timeText(t))
+
+  /** The Money as text: the amount as a Num is written, a space, the currency: "12.50 USD". */
+  def money(m: Money): Unit = str(m.toString)
 
   /** The value in place. */
   def json(j: Json): Unit = if (j == null || j.text.isEmpty) nul() else { buf.putUtf8(j.text); () }
@@ -264,6 +273,30 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
     }
     val written = try number() catch { case _: EncodeException => throw not("a Duration: text like \"165.1 s\", or a number of milliseconds") }
     Prims.durationOfNumber(written).getOrElse(throw new EncodeException(s"the number $written at byte $at is not a number of milliseconds a Duration holds"))
+  }
+
+  def date(): LocalDate = {
+    space()
+    val at = i
+    val written = text("a Date, as text")
+    try Prims.parseDate(written)
+    catch { case e: EncodeException => throw new EncodeException(s"${e.getMessage} at byte $at") }
+  }
+
+  def time(): LocalTime = {
+    space()
+    val at = i
+    val written = text("a Time, as text")
+    try Prims.parseTime(written)
+    catch { case e: EncodeException => throw new EncodeException(s"${e.getMessage} at byte $at") }
+  }
+
+  def money(): Money = {
+    space()
+    val at = i
+    val written = text("a Money, as text")
+    try Prims.parseMoney(written)
+    catch { case e: EncodeException => throw new EncodeException(s"${e.getMessage} at byte $at") }
   }
 
   /** One value of any kind: the value's text, as the text has the value. */

@@ -33,7 +33,7 @@ export const descriptorOfDescriptor: Descriptor = {
       is: {
         kind: "Enum",
         cases: [
-          ...typeWords.slice(0, 9).map((name): Case => ({ name })),
+          ...typeWords.slice(0, typeWords.indexOf("List")).map((name): Case => ({ name })),
           { name: "List", fields: [{ name: "of", type: named("Type") }] },
           { name: "Map", fields: [{ name: "key", type: named("Type") }, { name: "value", type: named("Type") }] },
           { name: "Union", fields: [{ name: "members", type: listOf(named("Type")) }] },

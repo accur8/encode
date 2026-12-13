@@ -8,6 +8,9 @@
 //   Timestamp  Date
 //   Duration   Millis, a count of milliseconds
 //   Json       Json
+//   Date       PlainDate
+//   Time       PlainTime
+//   Money      Money
 //   null       null
 //   a list     Value[]
 //   a Map      Entries, in the order read
@@ -21,9 +24,9 @@
 import { Kind, Node } from "./descriptor.js";
 import { JsonReader, JsonWriter } from "./json.js";
 import { Reader, Writer, noCase } from "./msgpack.js";
-import { EncodeError, Json, Num, at } from "./prims.js";
+import { EncodeError, Json, Money, Num, PlainDate, PlainTime, at } from "./prims.js";
 
-export type Value = string | bigint | Num | boolean | Uint8Array | Date | Millis | Json | null | Value[] | Entries | Rec | CaseValue | MemberValue;
+export type Value = string | bigint | Num | boolean | Uint8Array | Date | Millis | Json | PlainDate | PlainTime | Money | null | Value[] | Entries | Rec | CaseValue | MemberValue;
 
 /** A Duration: a count of milliseconds. */
 export class Millis {
@@ -75,6 +78,12 @@ export function readJson(n: Node, r: JsonReader): Value {
           return r.timestamp();
         case "Duration":
           return new Millis(r.duration());
+        case "Date":
+          return r.date();
+        case "Time":
+          return r.time();
+        case "Money":
+          return r.money();
         default:
           return r.json();
       }
@@ -182,6 +191,15 @@ export function writeJson(n: Node, w: JsonWriter, v: Value): void {
         case "Duration":
           if (v instanceof Millis) return w.duration(v.millis);
           break;
+        case "Date":
+          if (v instanceof PlainDate) return w.date(v);
+          break;
+        case "Time":
+          if (v instanceof PlainTime) return w.time(v);
+          break;
+        case "Money":
+          if (v instanceof Money) return w.money(v);
+          break;
         default:
           if (v instanceof Json) return w.json(v);
       }
@@ -272,6 +290,12 @@ export function read(n: Node, r: Reader): Value {
           return r.timestamp();
         case "Duration":
           return new Millis(r.duration());
+        case "Date":
+          return r.date();
+        case "Time":
+          return r.time();
+        case "Money":
+          return r.money();
         default:
           return r.json();
       }
@@ -354,6 +378,15 @@ export function write(n: Node, w: Writer, v: Value): void {
           break;
         case "Duration":
           if (v instanceof Millis) return w.duration(v.millis);
+          break;
+        case "Date":
+          if (v instanceof PlainDate) return w.date(v);
+          break;
+        case "Time":
+          if (v instanceof PlainTime) return w.time(v);
+          break;
+        case "Money":
+          if (v instanceof Money) return w.money(v);
           break;
         default:
           if (v instanceof Json) return w.json(v);

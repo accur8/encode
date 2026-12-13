@@ -1,7 +1,7 @@
 package a8.encode
 
 import java.math.BigDecimal
-import java.time.{Duration, Instant}
+import java.time.{Duration, Instant, LocalDate, LocalTime}
 
 /** A value of a Schema's type, held with no generated code:
   *
@@ -13,6 +13,9 @@ import java.time.{Duration, Instant}
   *   Timestamp  java.time.Instant
   *   Duration   java.time.Duration
   *   Json       Json
+  *   Date       java.time.LocalDate
+  *   Time       java.time.LocalTime
+  *   Money      Money
   *   null       null
   *   a list     Vector[Any]
   *   a Map      Vector[Entry], in the order read
@@ -57,6 +60,9 @@ private[encode] object Values {
         case Type.Bytes => r.bytes()
         case Type.Timestamp => r.timestamp()
         case Type.Duration => r.duration()
+        case Type.Date => r.date()
+        case Type.Time => r.time()
+        case Type.Money => r.money()
         case _ => r.json()
       }
     case Node.Nullable => if (r.nul()) null else readJson(n.elem, r)
@@ -153,6 +159,9 @@ private[encode] object Values {
         case (Type.Bytes, x: Array[Byte]) => w.bytes(x)
         case (Type.Timestamp, x: Instant) => w.timestamp(x)
         case (Type.Duration, x: Duration) => w.duration(x)
+        case (Type.Date, x: LocalDate) => w.date(x)
+        case (Type.Time, x: LocalTime) => w.time(x)
+        case (Type.Money, x: Money) => w.money(x)
         case (Type.Json, x: Json) => w.json(x)
         case _ => throw notA(n, v)
       }
@@ -259,6 +268,9 @@ private[encode] object Values {
         case Type.Bytes => r.bytes()
         case Type.Timestamp => r.timestamp()
         case Type.Duration => r.duration()
+        case Type.Date => r.date()
+        case Type.Time => r.time()
+        case Type.Money => r.money()
         case _ => r.json()
       }
     case Node.Nullable => if (r.nil()) null else read(n.elem, r)
@@ -327,6 +339,9 @@ private[encode] object Values {
         case (Type.Bytes, x: Array[Byte]) => w.bytes(x)
         case (Type.Timestamp, x: Instant) => w.timestamp(x)
         case (Type.Duration, x: Duration) => w.duration(x)
+        case (Type.Date, x: LocalDate) => w.date(x)
+        case (Type.Time, x: LocalTime) => w.time(x)
+        case (Type.Money, x: Money) => w.money(x)
         case (Type.Json, x: Json) => w.json(x)
         case _ => throw notA(n, v)
       }

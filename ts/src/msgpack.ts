@@ -13,7 +13,7 @@
 // A field's name is not on the wire: the writer and the reader hold the same schema hash, which says they agree
 // on the fields and their order.
 
-import { EncodeError, Json, MAX_DURATION_MILLIS, Num, isJson } from "./prims.js";
+import { EncodeError, Json, MAX_DURATION_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson } from "./prims.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -222,6 +222,11 @@ export class Writer {
    */
   num(n: Num): void {
     this.arrayLen(2);
+    this.coefficientScale(n);
+  }
+
+  /** A Num's coefficient and scale, the two values of a Num's array. */
+  private coefficientScale(n: Num): void {
     if (n.coefficient <= INT64_MAX && n.coefficient >= INT64_MIN) this.int(n.coefficient);
     else this.bytes(twosComplement(n.coefficient));
     this.int(n.scale);
@@ -236,6 +241,25 @@ export class Writer {
   /** A Duration, in milliseconds: a part of a millisecond is dropped. */
   duration(millis: number): void {
     this.int(Math.trunc(millis));
+  }
+
+  /** The Date as an int: days since 1970-01-01. */
+  date(d: PlainDate): void {
+    this.int(d.days);
+  }
+
+  /** The Time as an int: milliseconds since midnight. */
+  time(t: PlainTime): void {
+    this.int(t.millis);
+  }
+
+  /** The Money as an array of three: the amount's coefficient and scale, as a Num writes them, then the currency,
+   * a str.
+   */
+  money(m: Money): void {
+    this.arrayLen(3);
+    this.coefficientScale(m.amount);
+    this.str(m.currency);
   }
 
   /** The JSON text. */
@@ -482,6 +506,11 @@ export class Reader {
       throw this.not("a Num: an array of the coefficient and the scale");
     }
     if (count !== 2) throw new EncodeError(`the array of ${count} at byte ${at} is not a Num: a Num is the coefficient and the scale`);
+    return this.coefficientScale(at, "Num");
+  }
+
+  /** A Num's coefficient and scale, the two values of the array that starts at byte at. */
+  private coefficientScale(at: number, what: string): Num {
     let coefficient: bigint;
     const c = this.b[this.i];
     if (c !== undefined && c >= 0xc4 && c <= 0xc6) {
@@ -492,14 +521,14 @@ export class Reader {
       const b = this.b;
       // Nine bytes or more in the fewest bytes is a coefficient 64 bits do not hold: one number has one form.
       if (n < 9 || (b[from] === 0x00 && b[from + 1]! < 0x80) || (b[from] === 0xff && b[from + 1]! >= 0x80))
-        throw new EncodeError(`the ${n} bytes at byte ${start} are not a Num's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes`);
+        throw new EncodeError(`the ${n} bytes at byte ${start} are not a ${what}'s coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes`);
       let hex = "";
       for (let k = from; k < from + n; k++) hex += b[k]!.toString(16).padStart(2, "0");
       coefficient = BigInt.asIntN(n * 8, BigInt("0x" + hex));
       this.i = from + n;
     } else coefficient = this.bigInt();
     const scale = this.bigInt();
-    if (scale > 2147483647n || scale < -2147483648n) throw new EncodeError(`the Num at byte ${at}: the scale ${scale} is past what a scale holds, 32 bits`);
+    if (scale > 2147483647n || scale < -2147483648n) throw new EncodeError(`the ${what} at byte ${at}: the scale ${scale} is past what a scale holds, 32 bits`);
     return new Num(coefficient, Number(scale));
   }
 
@@ -517,6 +546,38 @@ export class Reader {
     const millis = this.bigInt();
     if (millis > BigInt(MAX_DURATION_MILLIS) || millis < -BigInt(MAX_DURATION_MILLIS)) throw new EncodeError(`the Duration of ${millis} ms at byte ${at} is longer than a Duration holds`);
     return Number(millis);
+  }
+
+  /** A count of days since 1970-01-01. A count outside the years 0000 to 9999 is refused. */
+  date(): PlainDate {
+    const at = this.i;
+    const days = this.bigInt();
+    if (days < -719528n || days > 2932896n) throw new EncodeError(`the Date of ${days} days at byte ${at} is outside the years 0000 to 9999`);
+    return PlainDate.ofDays(Number(days));
+  }
+
+  /** A count of milliseconds since midnight. A count that is not 0 to 86399999 is refused. */
+  time(): PlainTime {
+    const at = this.i;
+    const millis = this.bigInt();
+    if (millis < 0n || millis >= 86400000n) throw new EncodeError(`the Time of ${millis} ms at byte ${at} is not a time of day: a Time is 0 to 86399999 ms`);
+    return PlainTime.ofMillis(Number(millis));
+  }
+
+  money(): Money {
+    const at = this.i;
+    let count: number;
+    try {
+      count = this.arrayLen();
+    } catch {
+      throw this.not("a Money: an array of the coefficient, the scale and the currency");
+    }
+    if (count !== 3) throw new EncodeError(`the array of ${count} at byte ${at} is not a Money: a Money is the coefficient, the scale and the currency`);
+    const amount = this.coefficientScale(at, "Money");
+    const codeAt = this.i;
+    const code = this.str();
+    if (!isCurrency(code)) throw new EncodeError(`the currency "${code}" at byte ${codeAt} is not three upper-case letters, like USD`);
+    return new Money(amount, code);
   }
 
   json(): Json {

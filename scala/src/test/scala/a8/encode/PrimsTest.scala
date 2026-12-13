@@ -196,4 +196,34 @@ class PrimsTest extends munit.FunSuite {
     // nesting is not held on the thread's stack
     assert(Prims.isJson("[" * 100000 + "]" * 100000))
   }
+
+  test("every Date from 0000-01-01 to 9999-12-31 is written as text and read back; the days either side are refused") {
+    var days = Prims.MinDateDays
+    while (days <= Prims.MaxDateDays) {
+      val d = Prims.dateOfDays(days)
+      assertEquals(Prims.parseDate(Prims.dateText(d)), d)
+      days += 1
+    }
+    assertEquals(Prims.dateText(Prims.dateOfDays(Prims.MinDateDays)), "0000-01-01")
+    assertEquals(Prims.dateText(Prims.dateOfDays(Prims.MaxDateDays)), "9999-12-31")
+    refused("a day before 0000", "outside the years 0000 to 9999")(Prims.dateOfDays(Prims.MinDateDays - 1))
+    refused("a day after 9999", "outside the years 0000 to 9999")(Prims.dateOfDays(Prims.MaxDateDays + 1))
+    // a LocalDate a reader does not take is refused when it is written
+    refused("the year 10000", "outside the years 0000 to 9999")(new Writer().date(java.time.LocalDate.of(10000, 1, 1)))
+    refused("the year -1", "outside the years 0000 to 9999")(new JsonWriter().date(java.time.LocalDate.of(-1, 12, 31)))
+  }
+
+  test("a Time is cut to the millisecond when it is written") {
+    val t = java.time.LocalTime.of(14, 30, 0, 120999999)
+    val w = new Writer; w.time(t)
+    assertEquals(hex(w.toByteArray), "ce031c82b8")
+    assertEquals(Prims.timeText(t), "14:30:00.120")
+  }
+
+  test("a Money is made only with a currency of three upper-case letters, and its text keeps the amount's scale") {
+    refused("usd", "is not three upper-case letters")(Money(new java.math.BigDecimal("12.50"), "usd"))
+    refused("no currency", "is not three upper-case letters")(Money(new java.math.BigDecimal("12.50"), ""))
+    for ((text, want) <- Seq("12.50 USD" -> "12.50 USD", "1e3 JPY" -> "1E+3 JPY", "-0.0000001 EUR" -> "-1E-7 EUR", "1250E-2 USD" -> "12.50 USD"))
+      assertEquals(Prims.parseMoney(text).toString, want)
+  }
 }
