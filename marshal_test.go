@@ -20,21 +20,11 @@ const (
 // valueCodec is a Codec of a Value by a descriptor, as generated code is a Codec of a struct.
 func valueCodec(t *testing.T, descriptor string) Codec[Value] {
 	t.Helper()
-	d, err := ReadDescriptorJSON([]byte(descriptor))
+	c, err := ValueCodec("Order", []byte(descriptor))
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Compile(d)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return Codec[Value]{
-		Name:       "Order",
-		Schema:     s.HashHex(),
-		Append:     func(m *Value, b []byte) ([]byte, error) { return s.root.append(b, *m) },
-		Read:       func(m *Value, r *Reader) (err error) { *m, err = s.root.read(r); return err },
-		Descriptor: descriptor,
-	}
+	return c
 }
 
 // fakeRegistry is a Resolver over a map, which counts its calls and can be made to fail or to hold.
