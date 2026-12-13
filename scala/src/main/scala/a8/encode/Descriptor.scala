@@ -27,7 +27,7 @@ enum Shape {
 
 /** A type where a type is used. */
 enum Type {
-  case Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Null
+  case Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Date, Time, Money, Null
   case List(of: Type)
   case Map(key: Type, value: Type)
   case Union(members: Vector[Type])
@@ -36,10 +36,10 @@ enum Type {
 
 object Type {
 
-  /** A type's name in a descriptor, in the order of Type's cases. The first eight in lower case are the type's
+  /** A type's name in a descriptor, in the order of Type's cases. The first eleven in lower case are the type's
     * canonical text.
     */
-  val words: Vector[String] = Vector("Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Null", "List", "Map", "Union", "Named")
+  val words: Vector[String] = Vector("Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Date", "Time", "Money", "Null", "List", "Map", "Union", "Named")
 
   def word(t: Type): String = words(t.ordinal)
 }

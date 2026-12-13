@@ -2,7 +2,7 @@ package a8.encode
 
 import java.math.{BigDecimal, BigInteger}
 import java.nio.charset.StandardCharsets
-import java.time.{Duration, Instant}
+import java.time.{Duration, Instant, LocalDate, LocalTime}
 
 /** The msgpack form of a value (spec/README.md, section 3):
   *
@@ -79,6 +79,11 @@ final class Writer(val buf: Buf = new Buf) {
     */
   def num(n: BigDecimal): Unit = {
     arrayLen(2)
+    coefficientScale(n)
+  }
+
+  /** A Num's coefficient and scale, the two values of a Num's array. */
+  private def coefficientScale(n: BigDecimal): Unit = {
     val c = n.unscaledValue
     if (c.bitLength <= 63) int(c.longValue) else bytes(c.toByteArray)
     int(n.scale.toLong)
@@ -87,6 +92,21 @@ final class Writer(val buf: Buf = new Buf) {
   def timestamp(t: Instant): Unit = int(t.toEpochMilli)
 
   def duration(d: Duration): Unit = int(Prims.millis(d))
+
+  /** The Date as an int: days since 1970-01-01. A Date outside the years 0000 to 9999 is refused. */
+  def date(d: LocalDate): Unit = int(Prims.dateDays(d))
+
+  /** The Time as an int: milliseconds since midnight. */
+  def time(t: LocalTime): Unit = int(Prims.timeMillis(t))
+
+  /** The Money as an array of three: the amount's coefficient and scale, as a Num writes them, then the currency,
+    * a str.
+    */
+  def money(m: Money): Unit = {
+    arrayLen(3)
+    coefficientScale(m.amount)
+    str(m.currency)
+  }
 
   /** The JSON text. */
   def json(j: Json): Unit = str(if (j == null || j.text.isEmpty) "null" else j.text)
@@ -277,6 +297,11 @@ final class Reader(private[encode] val b: Array[Byte]) {
     val at = i
     val count = try arrayLen() catch { case _: EncodeException => throw not("a Num: an array of the coefficient and the scale") }
     if (count != 2) throw new EncodeException(s"the array of $count at byte $at is not a Num: a Num is the coefficient and the scale")
+    coefficientScale(at, "Num")
+  }
+
+  /** A Num's coefficient and scale, the two values of the array that starts at byte at. */
+  private def coefficientScale(at: Int, what: String): BigDecimal = {
     var small = 0L
     var large: BigInteger = null
     if (i < b.length && (b(i) & 0xff) >= 0xc4 && (b(i) & 0xff) <= 0xc6) {
@@ -285,13 +310,13 @@ final class Reader(private[encode] val b: Array[Byte]) {
       if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
       // Nine bytes or more in the fewest bytes is a coefficient 64 bits do not hold: one number has one form.
       if (n < 9 || (b(i) == 0 && b(i + 1) >= 0) || (b(i) == -1 && b(i + 1) < 0))
-        throw new EncodeException(s"the $n bytes at byte $start are not a Num's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes")
+        throw new EncodeException(s"the $n bytes at byte $start are not a $what's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes")
       large = new BigInteger(b, i, n)
       i += n
     } else small = int()
     val scale = int()
     if (scale > Int.MaxValue || scale < Int.MinValue)
-      throw new EncodeException(s"the Num at byte $at: the scale $scale is past what a scale holds, 32 bits")
+      throw new EncodeException(s"the $what at byte $at: the scale $scale is past what a scale holds, 32 bits")
     if (large == null) BigDecimal.valueOf(small, scale.toInt) else new BigDecimal(large, scale.toInt)
   }
 
@@ -306,6 +331,35 @@ final class Reader(private[encode] val b: Array[Byte]) {
     if (millis > Prims.MaxDurationMillis || millis < -Prims.MaxDurationMillis)
       throw new EncodeException(s"the Duration of $millis ms at byte $at is longer than a Duration holds")
     Duration.ofMillis(millis)
+  }
+
+  /** A count of days since 1970-01-01. A count outside the years 0000 to 9999 is refused. */
+  def date(): LocalDate = {
+    val at = i
+    val days = int()
+    if (days < Prims.MinDateDays || days > Prims.MaxDateDays)
+      throw new EncodeException(s"the Date of $days days at byte $at is outside the years 0000 to 9999")
+    LocalDate.ofEpochDay(days)
+  }
+
+  /** A count of milliseconds since midnight. A count that is not 0 to 86399999 is refused. */
+  def time(): LocalTime = {
+    val at = i
+    val millis = int()
+    if (millis < 0 || millis >= Prims.MillisPerDayOfTime)
+      throw new EncodeException(s"the Time of $millis ms at byte $at is not a time of day: a Time is 0 to 86399999 ms")
+    LocalTime.ofNanoOfDay(millis * 1000000L)
+  }
+
+  def money(): Money = {
+    val at = i
+    val count = try arrayLen() catch { case _: EncodeException => throw not("a Money: an array of the coefficient, the scale and the currency") }
+    if (count != 3) throw new EncodeException(s"the array of $count at byte $at is not a Money: a Money is the coefficient, the scale and the currency")
+    val amount = coefficientScale(at, "Money")
+    val codeAt = i
+    val code = str()
+    if (!Prims.isCurrency(code)) throw new EncodeException("the currency \"" + code + "\" at byte " + codeAt + " is not three upper-case letters, like USD")
+    Money(amount, code)
   }
 
   def json(): Json = {

@@ -15,6 +15,9 @@ import (
 //	Timestamp  Timestamp
 //	Duration   Duration
 //	Json       Json
+//	Date       Date
+//	Time       Time
+//	Money      Money
 //	null       nil
 //	a list     []Value
 //	a Map      []Entry, in the order read
@@ -103,6 +106,12 @@ func (n *node) readJSON(r *JSONReader) (Value, error) {
 			return r.Duration()
 		case TJson:
 			return r.Json()
+		case TDate:
+			return r.Date()
+		case TTime:
+			return r.Time()
+		case TMoney:
+			return r.Money()
 		}
 	case nNullable:
 		if r.Null() {
@@ -293,6 +302,18 @@ func (n *node) appendJSON(b []byte, v Value) ([]byte, error) {
 			if n.prim == TJson {
 				return AppendJSONJson(b, x), nil
 			}
+		case Date:
+			if n.prim == TDate {
+				return AppendJSONDate(b, x), nil
+			}
+		case Time:
+			if n.prim == TTime {
+				return AppendJSONTime(b, x), nil
+			}
+		case Money:
+			if n.prim == TMoney {
+				return AppendJSONMoney(b, x), nil
+			}
 		}
 	case nNullable:
 		if v == nil {
@@ -432,6 +453,12 @@ func (n *node) read(r *Reader) (Value, error) {
 			return r.Duration()
 		case TJson:
 			return r.Json()
+		case TDate:
+			return r.Date()
+		case TTime:
+			return r.Time()
+		case TMoney:
+			return r.Money()
 		}
 	case nNullable:
 		if r.Nil() {
@@ -569,6 +596,18 @@ func (n *node) append(b []byte, v Value) ([]byte, error) {
 		case Json:
 			if n.prim == TJson {
 				return AppendJson(b, x), nil
+			}
+		case Date:
+			if n.prim == TDate {
+				return AppendDate(b, x), nil
+			}
+		case Time:
+			if n.prim == TTime {
+				return AppendTime(b, x), nil
+			}
+		case Money:
+			if n.prim == TMoney {
+				return AppendMoney(b, x), nil
 			}
 		}
 	case nNullable:

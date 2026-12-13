@@ -1,7 +1,7 @@
 package a8.encode
 
 import java.math.{BigDecimal, BigInteger}
-import java.time.{Duration, Instant, ZoneOffset}
+import java.time.{DateTimeException, Duration, Instant, LocalDate, LocalTime, ZoneOffset}
 import java.time.format.DateTimeFormatter
 import java.nio.charset.StandardCharsets
 
@@ -12,16 +12,31 @@ object Json {
   val Null: Json = Json("null")
 }
 
-/** The four types of the model that are not a type of the Scala language, and the rules of their text:
+/** Money is an amount in a currency. The amount is a Num, whose scale is held as a Num's is. The currency is a code
+  * of three upper-case letters, A to Z, like USD: the form of an ISO 4217 code, which is not checked against the
+  * list. A Money with any other currency is refused when it is made.
+  */
+final case class Money(amount: BigDecimal, currency: String) {
+  if (!Prims.isCurrency(currency))
+    throw new EncodeException("the currency \"" + currency + "\" is not three upper-case letters, like USD")
+
+  /** The Money as the JSON form writes it: the amount as a Num is written, a space, the currency: "12.50 USD". */
+  override def toString: String = Prims.numText(amount) + " " + currency
+}
+
+/** The seven types of the model that are not a type of the Scala language, and the rules of their text:
   *
   *   Num        java.math.BigDecimal: a coefficient and a scale, both held, so 1.5 and 1.50 are two Nums that
   *              are equal as numbers
   *   Timestamp  java.time.Instant, to the millisecond
   *   Duration   java.time.Duration, to the millisecond
   *   Json       Json
+  *   Date       java.time.LocalDate, from 0000-01-01 to 9999-12-31
+  *   Time       java.time.LocalTime, to the millisecond
+  *   Money      Money
   *
-  * A Timestamp and a Duration are held to the millisecond: a finer part of a value is dropped when the value is
-  * written.
+  * A Timestamp, a Duration and a Time are held to the millisecond: a finer part of a value is dropped when the
+  * value is written. A Date outside the years 0000 to 9999 is refused when it is written.
   */
 object Prims {
 
@@ -173,6 +188,124 @@ object Prims {
       case Some(ms) if ms <= MaxDurationMillis && ms >= -MaxDurationMillis => Duration.ofMillis(ms)
       case _ => throw new EncodeException("the Duration \"" + text + "\" is longer than a Duration holds")
     }
+  }
+
+
+  /** The first and the last Date, in days since 1970-01-01. */
+  val MinDateDays: Long = -719528L // 0000-01-01
+  val MaxDateDays: Long = 2932896L // 9999-12-31
+
+  /** The days since 1970-01-01 of a Date; refused when the Date is outside the years 0000 to 9999. */
+  def dateDays(d: LocalDate): Long = {
+    val days = d.toEpochDay
+    if (days < MinDateDays || days > MaxDateDays) throw new EncodeException(s"the Date of $days days is outside the years 0000 to 9999")
+    days
+  }
+
+  /** The Date of a count of days since 1970-01-01; refused when the count is outside the years 0000 to 9999. */
+  def dateOfDays(days: Long): LocalDate = {
+    if (days < MinDateDays || days > MaxDateDays) throw new EncodeException(s"the Date of $days days is outside the years 0000 to 9999")
+    LocalDate.ofEpochDay(days)
+  }
+
+  /** A Date as the JSON form writes it: 2026-10-26. */
+  def dateText(d: LocalDate): String = {
+    dateDays(d)
+    val b = new java.lang.StringBuilder(10)
+    pad(b, d.getYear, 4).append('-'); pad(b, d.getMonthValue, 2).append('-'); pad(b, d.getDayOfMonth, 2).toString
+  }
+
+  private def pad(b: java.lang.StringBuilder, n: Int, width: Int): java.lang.StringBuilder = {
+    val s = n.toString
+    var k = s.length
+    while (k < width) { b.append('0'); k += 1 }
+    b.append(s)
+  }
+
+  /** The number a run of ASCII digits writes, or -1 when the text is empty or holds anything else. */
+  private def digitsOf(text: String, from: Int, to: Int): Int = {
+    if (to <= from) return -1
+    var n = 0
+    var i = from
+    while (i < to) {
+      val c = text.charAt(i)
+      if (c < '0' || c > '9') return -1
+      n = n * 10 + (c - '0')
+      i += 1
+    }
+    n
+  }
+
+  /** A Date as the JSON form writes one: 2026-10-26, four digits of year, two of month, two of day. */
+  def parseDate(text: String): LocalDate = {
+    def refused = new EncodeException("a Date is written 2026-10-26, not \"" + text + "\"")
+    if (text.length != 10 || text.charAt(4) != '-' || text.charAt(7) != '-') throw refused
+    val year = digitsOf(text, 0, 4)
+    val month = digitsOf(text, 5, 7)
+    val day = digitsOf(text, 8, 10)
+    if (year < 0 || month < 0 || day < 0) throw refused
+    try LocalDate.of(year, month, day)
+    catch { case _: DateTimeException => throw refused }
+  }
+
+  /** The milliseconds of a day: a Time is less. */
+  val MillisPerDayOfTime: Long = 86400000L
+
+  /** The milliseconds since midnight of a Time, a part of a millisecond dropped. */
+  def timeMillis(t: LocalTime): Long = t.toNanoOfDay / 1000000L
+
+  /** The Time of a count of milliseconds since midnight; refused unless the count is 0 to 86399999. */
+  def timeOfMillis(millis: Long): LocalTime = {
+    if (millis < 0 || millis >= MillisPerDayOfTime)
+      throw new EncodeException(s"the Time of $millis ms is not a time of day: a Time is 0 to 86399999 ms")
+    LocalTime.ofNanoOfDay(millis * 1000000L)
+  }
+
+  /** A Time as the JSON form writes it: 14:30:00.000, three digits of milliseconds. */
+  def timeText(t: LocalTime): String = {
+    val b = new java.lang.StringBuilder(12)
+    pad(b, t.getHour, 2).append(':'); pad(b, t.getMinute, 2).append(':'); pad(b, t.getSecond, 2).append('.')
+    pad(b, t.getNano / 1000000, 3).toString
+  }
+
+  /** A Time as the JSON form writes one: 14:30:00.000. The point and the fraction may be left out, and the
+    * fraction may have any number of digits: what is finer than a millisecond is dropped.
+    */
+  def parseTime(text: String): LocalTime = {
+    def refused = new EncodeException("a Time is written 14:30:00.000, not \"" + text + "\"")
+    val n = text.length
+    if (n < 8 || text.charAt(2) != ':' || text.charAt(5) != ':' || (n > 8 && (n == 9 || text.charAt(8) != '.'))) throw refused
+    val hour = digitsOf(text, 0, 2)
+    val minute = digitsOf(text, 3, 5)
+    val second = digitsOf(text, 6, 8)
+    var millis = 0
+    if (n > 8) {
+      var i = 9
+      while (i < n) { if (text.charAt(i) < '0' || text.charAt(i) > '9') throw refused; i += 1 }
+      millis = digitsOf((text.substring(9) + "00").substring(0, 3), 0, 3)
+    }
+    if (hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59) throw refused
+    LocalTime.of(hour, minute, second, millis * 1000000)
+  }
+
+  /** Whether code is a currency's code as a Money holds one: three upper-case letters, A to Z. */
+  def isCurrency(code: String): Boolean =
+    code != null && code.length == 3 && code.forall(c => c >= 'A' && c <= 'Z')
+
+  /** A Money as the JSON form writes one: an amount, one space, and the currency's code, like "12.50 USD". The
+    * amount is read as a Num in JSON is, in either notation.
+    */
+  def parseMoney(text: String): Money = {
+    val parts = text.split(" ", -1)
+    if (parts.length != 2)
+      throw new EncodeException("a Money is an amount, a space and a currency code, like \"12.50 USD\", not \"" + text + "\"")
+    if (!isNum(parts(0))) throw new EncodeException("the Money \"" + text + "\": the amount \"" + parts(0) + "\" is not a number")
+    if (!isCurrency(parts(1)))
+      throw new EncodeException("the Money \"" + text + "\": the currency \"" + parts(1) + "\" is not three upper-case letters, like USD")
+    val amount =
+      try parseNum(parts(0))
+      catch { case e: EncodeException => throw new EncodeException("the Money \"" + text + "\": " + e.getMessage) }
+    Money(amount, parts(1))
   }
 
   private val timestampFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)

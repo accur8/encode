@@ -20,6 +20,9 @@ A message is a value of a type a checkpoint model declares. The types:
 | `Timestamp` | an instant, in UTC, to the millisecond |
 | `Duration` | a length of time, to the millisecond |
 | `Json` | any JSON value |
+| `Date` | a day of the Gregorian calendar, from 0000-01-01 to 9999-12-31, with no time and no zone |
+| `Time` | a time of day, from 00:00:00.000 to 23:59:59.999, to the millisecond, with no date and no zone |
+| `Money` | an amount, a `Num`, in a currency |
 | `[T]` | a list of T |
 | `Map[K, V]` | keys of K, each with a value of V. K is `Str` or `Int` |
 | a record | named fields, each of a type. A field may have a default |
@@ -32,6 +35,11 @@ spec: two names that differ only in case are one name, as they are in the checkp
 
 A `Num`'s scale is held: 1.5 and 1.50 are equal as numbers, and each is written with the scale the writer
 holds. The forms hold every `Num`: no count of digits is refused. The scale is an integer of 32 bits.
+
+A `Date`'s range is the years a year of four digits writes, in both forms: every `Date` crosses msgpack and JSON
+alike, and every library holds the range. A `Time` has no leap second. A `Money`'s amount holds its scale as a
+`Num` does. A `Money`'s currency is a code of three upper-case letters, A to Z (`USD`): the form of an ISO 4217
+code, not checked against the list. Every `Money` has a currency.
 
 An opaque type (`opaque type JobUid = Str`) is, in a message, the type the opaque type wraps.
 
@@ -59,7 +67,7 @@ opaque type wraps:
 
 | Type | Text |
 |---|---|
-| `Str` `Int` `Num` `Bool` `Bytes` `Timestamp` `Duration` `Json` | the name in lower case |
+| `Str` `Int` `Num` `Bool` `Bytes` `Timestamp` `Duration` `Json` `Date` `Time` `Money` | the name in lower case |
 | `Null` | `null` |
 | `[T]` | `[` the text of T `]` |
 | `Map[K, V]` | `map[` the text of K `,` the text of V `]` |
@@ -73,7 +81,7 @@ opaque type wraps:
 - A case is `name`, or `name(` the case's fields `)` for a case with fields. Cases are written in the order of
   their names in lower case, `,` between.
 - A union's member is `name=type`: the name of the member's type in lower case, then the type's text. A member
-  that is `Str`, `Int` or another type of section 1's first eight rows is the type's word alone, and the word is
+  that is `Str`, `Int` or another type of section 1's first eleven rows is the type's word alone, and the word is
   the member's name. Members are written in the order of their names, with `null` last.
 - `T?` where T is one type is the text of T, `|null`, with no name.
 - A type's own name is in the text only where the type is a member of a union, as a field's name and a case's
@@ -93,7 +101,9 @@ The grammar:
            | member "|" member { "|" member } [ "|null" ]
     member = name "=" alt
            | "str" | "int" | "num" | "bool" | "bytes" | "timestamp" | "duration" | "json"
+           | "date" | "time" | "money"
     alt    = "str" | "int" | "num" | "bool" | "bytes" | "timestamp" | "duration" | "json"
+           | "date" | "time" | "money"
            | "[" type "]"
            | "map[" type "," type "]"
            | "record{" [ field { "," field } ] "}"
@@ -117,6 +127,9 @@ ends agree on a message's fields and their order by the schema hash.
 | `Timestamp` | int: milliseconds since 1970-01-01T00:00:00Z |
 | `Duration` | int: milliseconds |
 | `Json` | str: the JSON text. A reader refuses a text that is not JSON |
+| `Date` | int: days since 1970-01-01, below zero before it. A reader refuses a count outside 0000-01-01 to 9999-12-31, -719528 to 2932896 |
+| `Time` | int: milliseconds since midnight. A reader refuses a count that is not 0 to 86399999 |
+| `Money` | array of three: the amount's coefficient and scale, each as in a `Num`'s array, then the currency, a str. A reader refuses a currency that is not three upper-case letters |
 | null | nil |
 | `[T]` | array |
 | `Map[K, V]` | map. The order of the entries says nothing |
@@ -152,6 +165,9 @@ program, a browser, a command line. The form is checkpoint's plain JSON.
 | `Timestamp` | a string, `2026-10-26T14:30:00.000Z`: UTC, three digits of milliseconds. A reader takes RFC 3339 with any offset and any number of fraction digits, and drops what is finer than a millisecond |
 | `Duration` | a string, an amount and a unit (`"5 m"`, `"165.1 s"`). A reader also takes a number, of milliseconds |
 | `Json` | the value, in place |
+| `Date` | a string, `2026-10-26`: four digits of year, two of month, two of day. A reader takes that and nothing else, and refuses a day the calendar does not have |
+| `Time` | a string, `14:30:00.000`: two digits each of hour, minute and second, and three of milliseconds. A reader also takes no point and no fraction, and a fraction of any number of digits, and drops what is finer than a millisecond. No offset, no white space |
+| `Money` | a string, `12.50 USD`: the amount as a `Num` is written, one space, the currency. A reader takes the amount in either notation of a `Num`, then exactly one space and three upper-case letters |
 | null | `null` |
 | `[T]` | an array |
 | `Map[K, V]` | an array of `[key, value]` arrays, each key as the key's type is written |
@@ -220,8 +236,8 @@ libraries differ, the point says how.
    field, or an opaque type the generators know) is not decided.
 6. Where a value is narrowed, a reader takes a flag (section 13, not built). The defaults, which are what every
    library does today:
-   - a `Timestamp` or a `Duration` finer than a millisecond is cut to the millisecond. The flag's other
-     settings: refuse, round;
+   - a `Timestamp`, a `Duration` or a `Time` finer than a millisecond is cut to the millisecond. The flag's
+     other settings: refuse, round;
    - a `Num` with digits the type it is read into does not hold (a float, a decimal of fixed precision) is
      refused. The flag's other settings: round, cut;
    - a value out of the type's range (an `Int` past 64 bits) is refused, and has no flag.
@@ -244,7 +260,8 @@ libraries differ, the point says how.
     a text that differs between libraries and that the writer's own reader refuses (the year 10000 is
     `10000-01-01T00:00:00.000Z` from Go, `+10000-…` from Scala and `+010000-…` from TypeScript). So such a
     `Timestamp` crosses msgpack and does not cross JSON. Whether the range is those years in both forms, or the
-    JSON form gains an expanded year that every reader takes, is not decided.
+    JSON form gains an expanded year that every reader takes, is not decided. (A `Date` has the years 0000 to
+    9999 in both forms: section 1.)
 
 ## 8. The descriptor
 
@@ -270,7 +287,7 @@ msgpack form like any other message. A library reads a descriptor with the libra
     }
 
     enum Type {
-      Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Null
+      Str, Int, Num, Bool, Bytes, Timestamp, Duration, Json, Date, Time, Money, Null
       List(of: Type)
       Map(key: Type, value: Type)
       Union(members: [Type])
@@ -326,7 +343,8 @@ own. Two things say how:
 For a type of someone else's library, the mapping also names where the two functions are.
 
 Every choice a reader makes on a carrier (section 7, point 6) holds for the type. A type whose JSON form is not
-the carrier's JSON form is not made this way: such a type is the library's own, as `Timestamp` is.
+the carrier's JSON form is not made this way: such a type is the library's own, as `Timestamp`, `Date`, `Time`
+and `Money` are.
 
 ## 10. A message written under another schema
 

@@ -12,7 +12,7 @@
 //   an enum's case   the case's name, or {"case": name, ...the case's fields} for a case with fields
 //   a union          {"the member's type": value}
 
-import { EncodeError, Json, Num, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, parseTimestamp, timestampMillis, timestampText, unbase64 } from "./prims.js";
+import { EncodeError, Json, Money, Num, PlainDate, PlainTime, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, parseTimestamp, timestampMillis, timestampText, unbase64 } from "./prims.js";
 
 const INT64_MAX = 9223372036854775807n;
 const INT64_MIN = -9223372036854775808n;
@@ -100,6 +100,21 @@ export class JsonWriter {
   /** A Duration, in milliseconds. */
   duration(millis: number): void {
     this.out += '"' + durationText(millis) + '"';
+  }
+
+  /** The Date as text: "2026-10-26". */
+  date(d: PlainDate): void {
+    this.out += '"' + d.toString() + '"';
+  }
+
+  /** The Time as text: "14:30:00.000". */
+  time(t: PlainTime): void {
+    this.out += '"' + t.toString() + '"';
+  }
+
+  /** The Money as text: the amount as a Num is written, a space, the currency: "12.50 USD". */
+  money(m: Money): void {
+    this.out += '"' + m.toString() + '"';
   }
 
   /** The value in place. */
@@ -387,6 +402,30 @@ export class JsonReader {
     const millis = durationOfNumber(written);
     if (millis === undefined) throw new EncodeError(`the number ${written} at byte ${at} is not a number of milliseconds a Duration holds`);
     return millis;
+  }
+
+  date(): PlainDate {
+    return this.parsed("a Date, as text", PlainDate.parse);
+  }
+
+  time(): PlainTime {
+    return this.parsed("a Time, as text", PlainTime.parse);
+  }
+
+  money(): Money {
+    return this.parsed("a Money, as text", Money.parse);
+  }
+
+  /** A string read by parse, an error of parse's given the place. */
+  private parsed<T>(wanted: string, parse: (text: string) => T): T {
+    this.space();
+    const at = this.i;
+    const written = this.text(wanted);
+    try {
+      return parse(written);
+    } catch (e) {
+      throw e instanceof EncodeError ? new EncodeError(`${e.message} at byte ${at}`) : e;
+    }
   }
 
   /** One value of any kind: the value's text, as the text has the value. */

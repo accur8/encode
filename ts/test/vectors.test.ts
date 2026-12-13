@@ -96,7 +96,7 @@ for (const file of files) {
 }
 
 test("the type Descriptor describes itself, with the hash the Go library has", () => {
-  assert.equal(descriptorSchema().hashHex, "c461434f09817eabdbed3984030ec90dd223cd22eea7d574a39d5bdfe8c8f769");
+  assert.equal(descriptorSchema().hashHex, "ad13d8275ff416ce3eaa50b7ce739fdda3e6a5948874587f15f28cf7ff033782");
   assert.deepEqual(readDescriptorJson(descriptorJson(descriptorOfDescriptor)), descriptorOfDescriptor);
   assert.deepEqual(readDescriptor(descriptorMsgpack(descriptorOfDescriptor)), descriptorOfDescriptor);
 });

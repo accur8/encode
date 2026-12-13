@@ -27,7 +27,7 @@ export interface Declared {
 /** What a Declared is. Over: a type of the model's own over a carrier, as an opaque type or a named union is. */
 export type Shape = { kind: "Record"; fields: Field[] } | { kind: "Enum"; cases: Case[] } | { kind: "Over"; carrier: Type };
 
-export type Scalar = "Str" | "Int" | "Num" | "Bool" | "Bytes" | "Timestamp" | "Duration" | "Json";
+export type Scalar = "Str" | "Int" | "Num" | "Bool" | "Bytes" | "Timestamp" | "Duration" | "Json" | "Date" | "Time" | "Money";
 
 /** A type where a type is used. */
 export type Type =
@@ -37,8 +37,8 @@ export type Type =
   | { kind: "Union"; members: Type[] }
   | { kind: "Named"; name: string };
 
-/** A type's name in a descriptor. The first eight in lower case are the type's canonical text. */
-export const typeWords: readonly string[] = ["Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Null", "List", "Map", "Union", "Named"];
+/** A type's name in a descriptor. The first eleven in lower case are the type's canonical text. */
+export const typeWords: readonly string[] = ["Str", "Int", "Num", "Bool", "Bytes", "Timestamp", "Duration", "Json", "Date", "Time", "Money", "Null", "List", "Map", "Union", "Named"];
 
 /** A field of a record or of an enum's case. default: the default's value in the JSON form of the field's type;
  * absent for a field that has none.
