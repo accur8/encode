@@ -4,7 +4,7 @@ Data files that every library runs (spec/README.md, section 6). A file is a list
 by the type's descriptor, with values of the type in both forms and inputs a reader refuses.
 
     scalars.json   every scalar type; a Num past 64 bits and with a scale below zero; a Date, a Time and a Money,
-                   their ranges and the texts a reader takes
+                   their ranges and the texts a reader takes; the range of a Timestamp
     shapes.json    a record with defaults, a list and a Map; enums; a record that holds itself; unions
 
 The Go library runs them in vectors_test.go, the Scala library in

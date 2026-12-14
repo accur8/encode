@@ -17,7 +17,7 @@ import (
 //
 //	Num        a decimal, exact. JSON: a number, every digit written. msgpack: an array of the coefficient
 //	           and the scale.
-//	Timestamp  a time in UTC to the millisecond. JSON: "2026-10-26T14:30:00.000Z", read with any offset.
+//	Timestamp  a time in UTC to the millisecond, in the years 0000 to 9999. JSON: "2026-10-26T14:30:00.000Z", read with any offset.
 //	           msgpack: milliseconds since 1970, an int.
 //	Duration   to the millisecond. JSON: text, an amount and a unit ("5 m", "165.1 s"), read as text or as a
 //	           number of milliseconds. msgpack: milliseconds, an int.
@@ -414,6 +414,13 @@ const maxMillis = int64(maxDuration / time.Millisecond)
 
 const timestampText = "2006-01-02T15:04:05.000Z"
 
+// The first and the last millisecond of a Timestamp, 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the
+// instants a year of four digits writes. In msgpack and in JSON alike, a reader refuses a Timestamp outside them.
+const (
+	minTimestampMillis = -62167219200000
+	maxTimestampMillis = 253402300799999
+)
+
 // --- msgpack ---
 
 // AppendNum writes the Num as an array of two: the coefficient and the scale. The coefficient is an int when
@@ -498,10 +505,15 @@ func (r *Reader) coefficientScale(at int, what string) (Num, error) {
 
 func AppendTimestamp(b []byte, t Timestamp) []byte { return AppendInt(b, t.UnixMilli()) }
 
+// Timestamp reads a count of milliseconds since 1970. A count outside the years 0000 to 9999 is refused.
 func (r *Reader) Timestamp() (Timestamp, error) {
+	at := r.i
 	millis, err := r.Int()
 	if err != nil {
 		return time.Time{}, err
+	}
+	if millis < minTimestampMillis || millis > maxTimestampMillis {
+		return time.Time{}, fmt.Errorf("the Timestamp of %d ms at byte %d is outside the years 0000 to 9999", millis, at)
 	}
 	return time.UnixMilli(millis).UTC(), nil
 }
@@ -665,6 +677,10 @@ func (r *JSONReader) Timestamp() (Timestamp, error) {
 	t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(string(text)))
 	if err != nil {
 		return time.Time{}, fmt.Errorf("a Timestamp is written 2026-10-26T14:30:00Z, not %q at byte %d", text, at)
+	}
+	// An offset can carry a year of four digits past 0000 or 9999 in UTC.
+	if millis := t.UnixMilli(); millis < minTimestampMillis || millis > maxTimestampMillis {
+		return time.Time{}, fmt.Errorf("the Timestamp %q at byte %d is outside the years 0000 to 9999", text, at)
 	}
 	return t.UTC().Truncate(time.Millisecond), nil
 }

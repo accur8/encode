@@ -17,7 +17,7 @@ A message is a value of a type a checkpoint model declares. The types:
 | `Num` | a decimal number, exact: an integer coefficient and a scale. 12.50 is the coefficient 1250 and the scale 2 |
 | `Bool` | true or false |
 | `Bytes` | a sequence of bytes |
-| `Timestamp` | an instant, in UTC, to the millisecond |
+| `Timestamp` | an instant, in UTC, to the millisecond, from 0000-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z |
 | `Duration` | a length of time, to the millisecond |
 | `Json` | any JSON value |
 | `Date` | a day of the Gregorian calendar, from 0000-01-01 to 9999-12-31, with no time and no zone |
@@ -124,7 +124,7 @@ ends agree on a message's fields and their order by the schema hash.
 | `Bool` | true or false |
 | `Bytes` | bin |
 | `Num` | array of two: the coefficient, then the scale, an int. The coefficient is an int when the coefficient is from -2^63 to 2^63-1; else a bin, the coefficient in two's complement, the high byte first, in the fewest bytes. A reader refuses a bin that is not the fewest bytes, and a bin whose coefficient an int holds: one `Num` has one form |
-| `Timestamp` | int: milliseconds since 1970-01-01T00:00:00Z |
+| `Timestamp` | int: milliseconds since 1970-01-01T00:00:00Z. A reader refuses a count outside 0000-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z, -62167219200000 to 253402300799999 |
 | `Duration` | int: milliseconds |
 | `Json` | str: the JSON text. A reader refuses a text that is not JSON |
 | `Date` | int: days since 1970-01-01, below zero before it. A reader refuses a count outside 0000-01-01 to 9999-12-31, -719528 to 2932896 |
@@ -162,7 +162,7 @@ program, a browser, a command line. The form is checkpoint's plain JSON.
 | `Bool` | `true` or `false` |
 | `Bytes` | a string: base64, the standard alphabet, padded |
 | `Num` | a number that reads back to the same coefficient and scale. Plain notation with the scale's digits after the point (`12.50`) when the scale is zero or more and at most six zeros follow the point before the first digit; else one digit, the rest after a point, and an exponent: the coefficient 1 and the scale -3 is `1E+3`. A reader takes either notation for any `Num` |
-| `Timestamp` | a string, `2026-10-26T14:30:00.000Z`: UTC, three digits of milliseconds. A reader takes RFC 3339 with any offset and any number of fraction digits, and drops what is finer than a millisecond |
+| `Timestamp` | a string, `2026-10-26T14:30:00.000Z`: UTC, four digits of year, three digits of milliseconds. A reader takes RFC 3339 with any offset and any number of fraction digits, and drops what is finer than a millisecond. A reader refuses a text whose instant, in UTC, is outside the range of a `Timestamp` (`0000-01-01T00:30:00+01:00`, `9999-12-31T23:30:00-01:00`) |
 | `Duration` | a string, an amount and a unit (`"5 m"`, `"165.1 s"`). A reader also takes a number, of milliseconds |
 | `Json` | the value, in place |
 | `Date` | a string, `2026-10-26`: four digits of year, two of month, two of day. A reader takes that and nothing else, and refuses a day the calendar does not have |
@@ -250,18 +250,14 @@ libraries differ, the point says how.
     place.
 11. The text of a `Duration`: the units and the rounding, which are checkpoint's today.
 12. (Reading under one schema a message written under another: section 10.)
-13. The range of a `Timestamp`. The TypeScript library holds a `Timestamp` as a `Date`, which holds 8.64e15
-    milliseconds either side of 1970 (about 275,000 years), and refuses one past that; the Go and the Scala
-    libraries read any count of milliseconds 64 bits hold. (A `Duration` has one range in every library, in
-    both forms: at most 9223372036854 milliseconds either side of zero, about 292 years, which is what the Go
-    library holds in nanoseconds. A vector holds the libraries to the refusal of a longer one in msgpack.)
-    In the JSON form no library holds a `Timestamp` outside the years 0000 to 9999: every reader takes a year of
-    four digits only, and every writer writes a year outside that range as the writer's platform does, which is
-    a text that differs between libraries and that the writer's own reader refuses (the year 10000 is
-    `10000-01-01T00:00:00.000Z` from Go, `+10000-…` from Scala and `+010000-…` from TypeScript). So such a
-    `Timestamp` crosses msgpack and does not cross JSON. Whether the range is those years in both forms, or the
-    JSON form gains an expanded year that every reader takes, is not decided. (A `Date` has the years 0000 to
-    9999 in both forms: section 1.)
+13. How the Go library's writer refuses a `Timestamp` outside its range. The range is one in both forms
+    (section 1), as a `Date`'s is: every reader refuses a `Timestamp` outside it, in msgpack and in JSON, and
+    the Scala and the TypeScript writers refuse to write one, with an error at the field. A Go writer returns no
+    error, so the Go library writes such a `Timestamp` as Go writes it, and a reader refuses the message. (The
+    TypeScript library's `Date` holds 8.64e15 milliseconds either side of 1970, past the range either way. A
+    `Duration` has one range in every library, in both forms: at most 9223372036854 milliseconds either side of
+    zero, about 292 years, which is what the Go library holds in nanoseconds. A vector holds the libraries to
+    the refusal of a longer one in msgpack.)
 
 ## 8. The descriptor
 

@@ -345,10 +345,28 @@ export class Money {
   }
 }
 
-/** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */
-export function timestampText(t: Date): string {
+/** The first and the last millisecond of a Timestamp, 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the
+ * instants a year of four digits writes. In msgpack and in JSON alike, a reader refuses a Timestamp outside them
+ * and a writer refuses to write one.
+ */
+export const MIN_TIMESTAMP_MILLIS = -62167219200000;
+export const MAX_TIMESTAMP_MILLIS = 253402300799999;
+
+/** The milliseconds since 1970 of a Timestamp a writer writes; a Date that is not a time, or a Timestamp outside
+ * the years 0000 to 9999, is refused.
+ */
+export function timestampWritten(t: Date): number {
   const ms = t.getTime();
   if (Number.isNaN(ms)) throw new EncodeError("the Date is not a time, and a Timestamp is one");
+  if (ms < MIN_TIMESTAMP_MILLIS || ms > MAX_TIMESTAMP_MILLIS) throw new EncodeError(`the Timestamp ${t.toISOString()} is outside the years 0000 to 9999`);
+  return ms;
+}
+
+/** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". A Timestamp outside the years 0000 to
+ * 9999 is refused.
+ */
+export function timestampText(t: Date): string {
+  const ms = timestampWritten(t);
   const days = Math.floor(ms / 86400000);
   const ofDay = ms - days * 86400000;
   // The date of a count of days since 1970, in the calendar of today run back and forward without end.
@@ -360,8 +378,6 @@ export function timestampText(t: Date): string {
   const mp = Math.floor((5 * dayOfYear + 2) / 153);
   const month = mp < 10 ? mp + 3 : mp - 9;
   const year = yearOfEra + era * 400 + (month <= 2 ? 1 : 0);
-  // A year of other than four digits is written as Date writes one.
-  if (year < 0 || year > 9999) return t.toISOString();
   const day = dayOfYear - Math.floor((153 * mp + 2) / 5) + 1;
   const second = Math.floor(ofDay / 1000);
   const milli = ofDay - second * 1000;
@@ -434,12 +450,12 @@ export function timestampMillis(s: string, from: number, to: number): number {
 }
 
 /** A Timestamp written as text, with any offset, space around the text allowed; undefined when the text is not
- * one. A part finer than the millisecond is dropped.
+ * one, or is an instant, in UTC, outside the years 0000 to 9999. A part finer than the millisecond is dropped.
  */
 export function parseTimestamp(text: string): Date | undefined {
   const trimmed = text.trim();
   const millis = timestampMillis(trimmed, 0, trimmed.length);
-  return Number.isNaN(millis) ? undefined : new Date(millis);
+  return Number.isNaN(millis) || millis < MIN_TIMESTAMP_MILLIS || millis > MAX_TIMESTAMP_MILLIS ? undefined : new Date(millis);
 }
 
 function isSpace(c: number): boolean {
