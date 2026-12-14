@@ -457,8 +457,10 @@ aliases, each without regard to letter case.
     record StartJobRequest { jobUid: Str, reason: Str }
     instance Wire[StartJobRequest.jobUid] { aliases = ["job_uid"] }
 
-A field of an enum's case takes aliases in the descriptor, the transcoder and the JSON reader as a record's field
-does; the model has no form yet that declares them.
+A field of an enum's case takes aliases the same way, on the field of the case:
+
+    enum Outcome { Ok, Failed(reason: Str, code: Int) }
+    instance Wire[Outcome.Failed.code] { aliases = ["status"] }
 
 **In the descriptor.** `Field.aliases` (section 8), the aliases as the model writes them.
 
