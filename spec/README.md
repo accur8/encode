@@ -183,7 +183,8 @@ Writing:
 
 Reading:
 
-- A reader matches a member's name to a field without regard to letter case.
+- A reader matches a member's name to a field without regard to letter case, by the field's name or one of its
+  aliases (section 12). An object that holds one field twice, under two of the field's names, is an error.
 - A field the object does not have is given the field's default; a field with no default that is nullable is
   null; a field with neither is an error.
 - A member the record does not have is an error that says the member's name and the record's fields. A reader
@@ -294,13 +295,15 @@ msgpack form like any other message. A library reads a descriptor with the libra
       Named(name: Str)             -- a type of `types`, by name
     }
 
-    record Field   { name: Str, type: Type, default: Default? }
+    record Field   { name: Str, type: Type, default: Default?, aliases: [Str]? }
     record Default { value: Json }
     record Case    { name: Str, fields: [Field]? }
 
 - Every record and every enum is declared once in `types` and named where the record or enum is used. A type
   that holds itself names itself.
 - A name is written as the model writes the name, with the model's letter case.
+- A field's `aliases` are the names the field had before a rename (section 12). A field with none has no
+  `aliases`, or an empty list: the two are one.
 - A default's `value` is the default in the JSON form of the field's type. A field with no default has no
   `Default`, which is not a `Default` whose value is null.
 - A case with no fields has no `fields`; a case with fields has one field at the least.
@@ -313,7 +316,7 @@ msgpack form like any other message. A library reads a descriptor with the libra
 The canonical text of a descriptor's `root` is the text of section 2, made by these rules: a `Named` is replaced
 by what the name declares (an `Over` by the carrier's text), a name is put in lower case, and a record or enum
 met inside itself is written `^n`. A descriptor's schema hash is the hash of that text, so two descriptors that
-differ only in names' letter case, in type names or in defaults have one hash.
+differ only in names' letter case, in type names, in defaults or in aliases have one hash.
 
 Not settled:
 
@@ -358,11 +361,13 @@ and the field. Two schemas of one hash are not compared: the message is read as 
 
 | Writer | Reader | The reader reads |
 |---|---|---|
-| a field | a field of the same name | the field, transcoded |
+| a field | a field of the same name, or one the field matches by an alias (section 12) | the field, transcoded |
 | no field of the name | a field with a default | the default |
 | no field of the name | a field that is nullable | null |
 | no field of the name | a field with neither | refused, at the pair |
 | a field | no field of the name | nothing: the field is passed over |
+| two fields | one field both match | refused, at the pair (section 12) |
+| a field | two fields it matches | refused, at the pair (section 12) |
 | a nil for a field with a default | a field | the writer's default, transcoded |
 | a type | the same type, or the type nullable | the value |
 | a nullable type | the type, not nullable | refused, at the pair |
@@ -456,18 +461,47 @@ its thread (a virtual thread). TypeScript cannot block, and its resolver's opera
 
 ## 12. A field's aliases
 
-Decided, not built.
+A field may name the names the field had before a rename, its *aliases*. A field's *names* are its name and its
+aliases, each without regard to letter case.
 
-A field may name the names the field had before a rename, its *aliases*. An alias is not in the canonical text: a
-renamed field is a new name in the text, so the type has a new hash, and the alias is what lets a reader read a
-message written under the old one. A reader matches a writer's field to its own by the field's name or by one of
-its aliases: a transcoder (section 10) and the JSON reader (section 4) both.
-Where the alias is declared in the model, how the descriptor carries it, and what is refused (an alias that is
-another field's name, two of the writer's fields that match one of the reader's) are to be written here with the
-build.
+**In the model.** An alias is declared beside the record, per field, as an instance of `Wire` on the field:
 
-Until then a transcoder matches a field by name alone, and a rename that changes more than letter case is a
-field taken out and another put in.
+    record StartJobRequest { jobUid: Str, reason: Str }
+    instance Wire[StartJobRequest.jobUid] { aliases = ["job_uid"] }
+
+A field of an enum's case takes aliases in the descriptor, the transcoder and the JSON reader as a record's field
+does; the model has no form yet that declares them.
+
+**In the descriptor.** `Field.aliases` (section 8), the aliases as the model writes them.
+
+**Not in the hash.** An alias is not in the canonical text. A renamed field is a new name in the text, so the
+type has a new hash; the alias is what lets a reader read a message written under the old one. A field given an
+alias and not renamed keeps its hash.
+
+**A descriptor that is refused.** In one record or one case's fields, no two of the fields' names are one name: an
+alias that is the name of another field, an alias of another field, the field's own name, or the field's other
+alias is refused. So is an empty alias and the alias `case`. The errors, where `R` is the record (`Enum.case` for
+a case's fields) and `f` the field:
+
+    R: the field f's alias "a" is already a name of a field of R, or is empty
+    R: case is not a field's alias
+
+**Transcoding** (section 10). A writer's field and a reader's field *match* when one of the names of the one is
+one of the names of the other. So a reader whose field carries the alias reads an older writer, and an older
+reader reads a writer whose field carries the alias: the transcoder holds both descriptors. The pair is refused
+when a field matches two fields of the other side, which no rename makes. The reader's fields are taken in the
+order of the reader's canonical text, and the first problem met is the error. `x` and `y` are the names as each
+schema writes them: the first two of the matched fields in the order of the writer's text, and for the second
+error, the reader's field that matched first and `f`'s other match:
+
+    R: the reader's f matches two of the writer's fields, x and y
+    R: the writer's f matches two of the reader's fields, x and y
+
+**The JSON form** (section 4). A member is the field when the member's name is one of the field's names. A
+writer writes the field's name only.
+
+An enum's case and a union's member have no aliases: a case renamed, or a member whose type is renamed, is one
+taken out and another put in.
 
 ## 13. Decode options
 

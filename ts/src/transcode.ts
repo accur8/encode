@@ -5,7 +5,8 @@
 // new Transcoder(writer, reader) compares the two schemas once and refuses a pair it cannot rewrite, naming the type
 // and the field. transcode then follows that plan for each message:
 //
-//   - a field is matched by name, so fields can be added, dropped and moved;
+//   - a field is matched by name, or by an alias on either side, so fields can be added, dropped, moved and
+//     renamed under an alias;
 //   - a field the reader has and the writer does not is given the reader's default, or null when the field is
 //     nullable;
 //   - a field the writer has and the reader does not is passed over;
@@ -161,13 +162,24 @@ class Planner {
   }
 
   private fillRecord(p: Plan, w: Node, r: Node): void {
-    // The writer's fields by name, at their positions in the writer's msgpack form.
+    // The writer's fields by each of their names, the name and the aliases, at their positions in the writer's
+    // msgpack form. A record's names are distinct, so each name is one field's.
     const position = new Map<string, number>();
-    w.wire.forEach((i, from) => position.set(w.fields[i]!.lower, from));
+    w.wire.forEach((i, from) => {
+      const f = w.fields[i]!;
+      for (const name of [f.lower, ...f.aliases]) position.set(name, from);
+    });
+    // For each of the writer's positions, the reader's field that matched the field there.
+    const claimed = new Map<number, NodeField>();
     p.writerFields = w.fields.length;
     for (const i of r.wire) {
       const rf = r.fields[i]!;
-      const from = position.get(rf.lower);
+      // The writer's fields that share a name with rf (spec/README.md, section 12).
+      const matches = [...new Set([rf.lower, ...rf.aliases].map((name) => position.get(name)).filter((x) => x !== undefined))].sort((x, y) => x - y);
+      if (matches.length > 1) {
+        throw new EncodeError(`${r.name}: the reader's ${rf.name} matches two of the writer's fields, ${w.fields[w.wire[matches[0]!]!]!.name} and ${w.fields[w.wire[matches[1]!]!]!.name}`);
+      }
+      const from = matches[0];
       if (from === undefined) {
         if (rf.hasDefault || nullable(rf.type)) {
           p.fields.push({ from: -1, readerField: rf });
@@ -176,6 +188,9 @@ class Planner {
         throw new EncodeError(`${r.name}: the reader needs ${rf.name}, the writer's schema has no ${rf.name}, and ${rf.name} has no default`);
       }
       const wf = w.fields[w.wire[from]!]!;
+      const other = claimed.get(from);
+      if (other) throw new EncodeError(`${r.name}: the writer's ${wf.name} matches two of the reader's fields, ${other.name} and ${rf.name}`);
+      claimed.set(from, rf);
       p.fields.push({ from, plan: at(`${r.name}.${rf.name}`, () => this.plan(wf.type, rf.type)), writerField: wf, readerField: rf });
     }
   }

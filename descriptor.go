@@ -80,11 +80,13 @@ type Type struct {
 	Name    string
 }
 
-// Field is a field of a record or of an enum's case. Default is nil for a field that has none.
+// Field is a field of a record or of an enum's case. Default is nil for a field that has none. Aliases are the
+// names the field had before a rename (spec/README.md, section 12); they are not in the canonical text.
 type Field struct {
 	Name    string
 	Type    Type
 	Default *Default
+	Aliases []string
 }
 
 // Default is a field's default: the value in the JSON form of the field's type.
@@ -139,8 +141,9 @@ type node struct {
 
 	// nRecord. fields are in the order the model declares them, which is the order a JSON writer writes;
 	// wire holds the fields' indexes in the order of the msgpack form.
-	fields    []nodeField
-	wire      []int
+	fields []nodeField
+	wire   []int
+	// byLower holds each field's names, its name and its aliases, in lower case.
 	byLower   map[string]int
 	fieldList string
 
@@ -156,8 +159,10 @@ type node struct {
 }
 
 type nodeField struct {
-	name       string
-	lower      string
+	name  string
+	lower string
+	// aliases are the field's aliases in lower case.
+	aliases    []string
 	member     string // the name as JSON, and the colon
 	tpe        *node
 	hasDefault bool
@@ -434,6 +439,21 @@ func (c *compiler) fields(n *node, fields []Field) error {
 		}
 		names[i] = f.Name
 		n.wire = append(n.wire, i)
+	}
+	// Every name is in byLower before the aliases, so an alias that is a later field's name is refused too.
+	for i := range fields {
+		f := &fields[i]
+		for _, a := range f.Aliases {
+			lower := strings.ToLower(a)
+			if lower == "case" {
+				return fmt.Errorf("%s: case is not a field's alias", n.name)
+			}
+			if _, taken := n.byLower[lower]; taken || a == "" {
+				return fmt.Errorf("%s: the field %s's alias \"%s\" is already a name of a field of %s, or is empty", n.name, f.Name, a, n.name)
+			}
+			n.byLower[lower] = i
+			n.fields[i].aliases = append(n.fields[i].aliases, lower)
+		}
 	}
 	sort.Slice(n.wire, func(i, j int) bool { return n.fields[n.wire[i]].lower < n.fields[n.wire[j]].lower })
 	n.fieldList = strings.Join(names, ", ")

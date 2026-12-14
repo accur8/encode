@@ -24,9 +24,9 @@ func TestDescriptorOfDescriptor(t *testing.T) {
 		t.Errorf("read back as %s; want %s", s.CanonicalText(), DescriptorSchema().CanonicalText())
 	}
 	want := "record{root:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])}," +
-		"types:[record{is:enum{enum(cases:[record{fields:[record{default:record{value:json}|null,name:str,type:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])}}]|null,name:str}])," +
+		"types:[record{is:enum{enum(cases:[record{fields:[record{aliases:[str]|null,default:record{value:json}|null,name:str,type:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])}}]|null,name:str}])," +
 		"over(carrier:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])})," +
-		"record(fields:[record{default:record{value:json}|null,name:str,type:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])}}])},name:str}]}"
+		"record(fields:[record{aliases:[str]|null,default:record{value:json}|null,name:str,type:enum{bool,bytes,date,duration,int,json,list(of:^0),map(key:^0,value:^0),money,named(name:str),null,num,str,time,timestamp,union(members:[^0])}}])},name:str}]}"
 	if s.CanonicalText() != want {
 		t.Errorf("the canonical text of Descriptor is\n%s\nwant\n%s", s.CanonicalText(), want)
 	}

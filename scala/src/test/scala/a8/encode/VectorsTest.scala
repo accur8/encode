@@ -15,8 +15,11 @@ class VectorsTest extends munit.FunSuite {
       root = Type.List(Type.Named("Group")),
       types = Vector(
         Declared("Group", Shape.Record(Vector(
-          Field("about", Type.Str), Field("descriptor", Type.Json), Field("text", Type.Str), Field("hash", Type.Str),
-          Field("values", Type.List(Type.Named("Held"))), Field("refused", Type.List(Type.Named("Refused")))))),
+          Field("about", Type.Str), Field("descriptor", Type.Json), Field("text", Type.Str, Some(Json("\"\""))),
+          Field("hash", Type.Str, Some(Json("\"\""))), Field("values", Type.List(Type.Named("Held")), Some(Json("[]"))),
+          Field("refused", Type.List(Type.Named("Refused")), Some(Json("[]"))),
+          // refusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else
+          Field("refusedDescriptor", nullable(Type.Str))))),
         Declared("Held", Shape.Record(Vector(
           Field("json", Type.Json), Field("msgpack", Type.Str), Field("reads", Type.List(Type.Json), Some(Json("[]")))))),
         Declared("Refused", Shape.Record(Vector(
@@ -60,37 +63,43 @@ class VectorsTest extends munit.FunSuite {
       test(s"${file.getFileName}: $about") {
         val descriptorText = compact(group(1).asInstanceOf[Json].text)
         val d = DescriptorMessage.readJson(descriptorText)
+        Option(group(6)).foreach { refusal =>
+          val error = intercept[EncodeException](Schema.compile(d))
+          assertEquals(error.getMessage, refusal.asInstanceOf[String])
+        }
         val again = DescriptorMessage.json(d)
         assertEquals(text(again), text(descriptorText), "the descriptor written back")
         assertEquals(text(DescriptorMessage.json(DescriptorMessage.read(DescriptorMessage.msgpack(d)))), text(again), "the descriptor through msgpack")
-        val s = Schema.compile(d)
-        assertEquals(s.canonicalText, group(2).asInstanceOf[String])
-        assertEquals(s.hashHex, group(3).asInstanceOf[String])
-        for ((held, i) <- group(4).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields).zipWithIndex) {
-          val want = compact(held(0).asInstanceOf[Json].text)
-          val value = s.decodeJson(want)
-          val packed = s.encode(value)
-          assertEquals(hex(packed), held(1).asInstanceOf[String], s"value $i: msgpack")
-          assertEquals(text(s.encodeJson(s.decode(packed))), text(want), s"value $i: JSON")
-          for ((other, j) <- held(2).asInstanceOf[Vector[Any]].zipWithIndex)
-            assertEquals(hex(s.encode(s.decodeJson(other.asInstanceOf[Json].text.getBytes(UTF_8)))), hex(packed), s"value $i read $j")
-        }
-        for ((refused, i) <- group(5).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields).zipWithIndex) {
-          val at = refused(2).asInstanceOf[String]
-          val error =
-            try {
-              if (refused(1) != null) s.decode(unhex(refused(1).asInstanceOf[String]))
-              else s.decodeJson(refused(0).asInstanceOf[Json].text.getBytes(UTF_8))
-              fail(s"refused $i was read; want an error at \"$at\"")
-            } catch { case e: EncodeException => e.getMessage }
-          assert(error.startsWith(at), s"refused $i: $error; want an error at \"$at\"")
+        if (group(6) == null) {
+          val s = Schema.compile(d)
+          assertEquals(s.canonicalText, group(2).asInstanceOf[String])
+          assertEquals(s.hashHex, group(3).asInstanceOf[String])
+          for ((held, i) <- group(4).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields).zipWithIndex) {
+            val want = compact(held(0).asInstanceOf[Json].text)
+            val value = s.decodeJson(want)
+            val packed = s.encode(value)
+            assertEquals(hex(packed), held(1).asInstanceOf[String], s"value $i: msgpack")
+            assertEquals(text(s.encodeJson(s.decode(packed))), text(want), s"value $i: JSON")
+            for ((other, j) <- held(2).asInstanceOf[Vector[Any]].zipWithIndex)
+              assertEquals(hex(s.encode(s.decodeJson(other.asInstanceOf[Json].text.getBytes(UTF_8)))), hex(packed), s"value $i read $j")
+          }
+          for ((refused, i) <- group(5).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields).zipWithIndex) {
+            val at = refused(2).asInstanceOf[String]
+            val error =
+              try {
+                if (refused(1) != null) s.decode(unhex(refused(1).asInstanceOf[String]))
+                else s.decodeJson(refused(0).asInstanceOf[Json].text.getBytes(UTF_8))
+                fail(s"refused $i was read; want an error at \"$at\"")
+              } catch { case e: EncodeException => e.getMessage }
+            assert(error.startsWith(at), s"refused $i: $error; want an error at \"$at\"")
+          }
         }
       }
     }
   }
 
   test("the type Descriptor describes itself, with the hash the Go library has") {
-    assertEquals(DescriptorMessage.schema.hashHex, "ad13d8275ff416ce3eaa50b7ce739fdda3e6a5948874587f15f28cf7ff033782")
+    assertEquals(DescriptorMessage.schema.hashHex, "96a06d54246e809b7364e7f1f2cdc4c7180e5d51eb901177e5f1ebe1c81eb4d7")
     val d = DescriptorMessage.ofDescriptor
     assertEquals(DescriptorMessage.readJson(DescriptorMessage.json(d)), d)
     assertEquals(DescriptorMessage.read(DescriptorMessage.msgpack(d)), d)

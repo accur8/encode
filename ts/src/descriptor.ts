@@ -47,6 +47,8 @@ export interface Field {
   name: string;
   type: Type;
   default?: Json;
+  /** The names the field had before a rename (spec/README.md, section 12); not in the canonical text. */
+  aliases?: string[];
 }
 
 /** A case of an enum. fields: absent for a case that has no fields. */
@@ -99,6 +101,8 @@ export interface Node {
 export interface NodeField {
   name: string;
   lower: string;
+  /** The field's aliases in lower case. */
+  aliases: string[];
   /** The name as JSON, and the colon. */
   member: string;
   type: Node;
@@ -313,9 +317,19 @@ export function compile(d: Descriptor): Schema {
       if (lower === "case") throw new EncodeError(`${n.name}: case is not a field's name`);
       const type = at(n.name + "." + f.name, () => compileType(f.type));
       n.byLower.set(lower, i);
-      const nf: NodeField = { name: f.name, lower, member: member(f.name), type, hasDefault: f.default !== undefined, default: null };
+      const nf: NodeField = { name: f.name, lower, aliases: [], member: member(f.name), type, hasDefault: f.default !== undefined, default: null };
       n.fields.push(nf);
       if (f.default !== undefined) defaults.push({ field: nf, text: f.default, path: n.name + "." + f.name });
+    });
+    // Every name is in byLower before the aliases, so an alias that is a later field's name is refused too.
+    declaredFields.forEach((f, i) => {
+      for (const a of f.aliases ?? []) {
+        const lower = a.toLowerCase();
+        if (lower === "case") throw new EncodeError(`${n.name}: case is not a field's alias`);
+        if (!a || n.byLower.has(lower)) throw new EncodeError(`${n.name}: the field ${f.name}'s alias "${a}" is already a name of a field of ${n.name}, or is empty`);
+        n.byLower.set(lower, i);
+        n.fields[i]!.aliases.push(lower);
+      }
     });
     n.wire = declaredFields.map((_, i) => i).sort((x, y) => compareNames(n.fields[x]!.lower, n.fields[y]!.lower));
     n.fieldList = declaredFields.map((f) => f.name).join(", ");

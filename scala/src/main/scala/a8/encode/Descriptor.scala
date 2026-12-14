@@ -45,9 +45,10 @@ object Type {
 }
 
 /** A field of a record or of an enum's case. default: the default's value in the JSON form of the field's type;
-  * None for a field that has none.
+  * None for a field that has none. aliases: the names the field had before a rename (spec/README.md, section 12),
+  * which are not in the canonical text.
   */
-final case class Field(name: String, tpe: Type, default: Option[Json] = None)
+final case class Field(name: String, tpe: Type, default: Option[Json] = None, aliases: Vector[String] = Vector.empty)
 
 /** A case of an enum. fields: None for a case that has no fields. */
 final case class Case(name: String, fields: Option[Vector[Field]] = None)
@@ -96,6 +97,8 @@ private[encode] object Node {
 
 private[encode] final class NodeField(val name: String, val lower: String, val tpe: Node) {
   val member: Array[Byte] = JsonWriter.member(name)
+  /** The field's aliases in lower case. */
+  var aliases: Vector[String] = Vector.empty
   var hasDefault: Boolean = false
   var default: Any = null
 }
@@ -378,6 +381,15 @@ object Schema {
           nf.hasDefault = true
           defaults += ((nf, text, n.name + "." + f.name))
         }
+      }
+      // Every name is in byLower before the aliases, so an alias that is a later field's name is refused too.
+      for ((f, i) <- fields.zipWithIndex; a <- f.aliases) {
+        val lower = a.toLowerCase(java.util.Locale.ROOT)
+        if (lower == "case") throw new EncodeException(s"${n.name}: case is not a field's alias")
+        if (a.isEmpty || byLower.contains(lower))
+          throw new EncodeException(n.name + ": the field " + f.name + "'s alias \"" + a + "\" is already a name of a field of " + n.name + ", or is empty")
+        byLower(lower) = i
+        n.fields(i).aliases :+= lower
       }
       n.byLower = byLower.toMap
       n.wire = fields.indices.sortBy(i => n.fields(i).lower).toArray

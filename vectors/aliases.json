@@ -1,0 +1,86 @@
+[
+  {
+    "about": "a field read under its alias, in any letter case; the alias is not in the canonical text, and the writer writes the name",
+    "descriptor": {"types": [
+      {"name": "Start", "is": {"case": "Record", "fields": [
+        {"name": "jobUid", "type": "Str", "default": null, "aliases": ["job_uid", "uid"]},
+        {"name": "reason", "type": "Str", "default": {"value": ""}, "aliases": null}
+      ]}}
+    ], "root": {"case": "Named", "name": "Start"}},
+    "text": "record{jobuid:str,reason?:str}",
+    "hash": "48b0f7b7180078b41116d2418a544dc8a1f1628b2e493e1bcb2741267585a0c4",
+    "values": [
+      {"json": {"jobUid": "J1", "reason": "x"}, "msgpack": "92a24a31a178",
+       "reads": [{"job_uid": "J1", "reason": "x"}, {"UID": "J1", "reason": "x"}, {"Job_Uid": "J1", "REASON": "x"}]}
+    ],
+    "refused": [
+      {"json": {"jobUid": "J1", "job_uid": "J2"}, "at": "Start.jobUid"},
+      {"json": {"uid": "J1", "job_uid": "J1"}, "at": "Start.jobUid"}
+    ]
+  },
+  {
+    "about": "a field of an enum's case read under its alias",
+    "descriptor": {"types": [
+      {"name": "Outcome", "is": {"case": "Enum", "cases": [
+        {"name": "Ok", "fields": null},
+        {"name": "Failed", "fields": [
+          {"name": "code", "type": "Int", "default": null, "aliases": ["status"]}
+        ]}
+      ]}}
+    ], "root": {"case": "Named", "name": "Outcome"}},
+    "text": "enum{failed(code:int),ok}",
+    "hash": "de63794ccf19da65caada49a73034c1ef56d542b86972fdbc9a791d702815459",
+    "values": [
+      {"json": {"case": "Failed", "code": 7}, "msgpack": "92009107", "reads": [{"status": 7, "case": "Failed"}]}
+    ]
+  },
+  {
+    "about": "an alias that is another field's name is refused",
+    "descriptor": {"types": [
+      {"name": "R", "is": {"case": "Record", "fields": [
+        {"name": "a", "type": "Str", "default": null, "aliases": ["b"]},
+        {"name": "b", "type": "Str", "default": null, "aliases": null}
+      ]}}
+    ], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field a's alias \"b\" is already a name of a field of R, or is empty"
+  },
+  {
+    "about": "an alias that is another field's alias is refused",
+    "descriptor": {"types": [
+      {"name": "R", "is": {"case": "Record", "fields": [
+        {"name": "a", "type": "Str", "default": null, "aliases": ["old"]},
+        {"name": "b", "type": "Str", "default": null, "aliases": ["OLD"]}
+      ]}}
+    ], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field b's alias \"OLD\" is already a name of a field of R, or is empty"
+  },
+  {
+    "about": "an alias that is the field's own name, in another letter case, is refused",
+    "descriptor": {"types": [
+      {"name": "R", "is": {"case": "Record", "fields": [
+        {"name": "jobUid", "type": "Str", "default": null, "aliases": ["JOBUID"]}
+      ]}}
+    ], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field jobUid's alias \"JOBUID\" is already a name of a field of R, or is empty"
+  },
+  {
+    "about": "an empty alias is refused",
+    "descriptor": {"types": [
+      {"name": "R", "is": {"case": "Record", "fields": [
+        {"name": "a", "type": "Str", "default": null, "aliases": [""]}
+      ]}}
+    ], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field a's alias \"\" is already a name of a field of R, or is empty"
+  },
+  {
+    "about": "the alias case is refused, in an enum's case's fields too",
+    "descriptor": {"types": [
+      {"name": "E", "is": {"case": "Enum", "cases": [
+        {"name": "On", "fields": [
+          {"name": "a", "type": "Str", "default": null, "aliases": ["Case"]}
+        ]}
+      ]}}
+    ], "root": {"case": "Named", "name": "E"}},
+    "refusedDescriptor": "E.On: case is not a field's alias"
+  }
+]

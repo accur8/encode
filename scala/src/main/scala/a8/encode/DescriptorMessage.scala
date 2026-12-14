@@ -27,7 +27,7 @@ object DescriptorMessage {
           withFields("Map", Field("key", named("Type")), Field("value", named("Type"))),
           withFields("Union", Field("members", listOf(named("Type")))),
           withFields("Named", Field("name", Type.Str))))),
-        Declared("Field", Shape.Record(Vector(Field("name", Type.Str), Field("type", named("Type")), Field("default", nullable(named("Default")))))),
+        Declared("Field", Shape.Record(Vector(Field("name", Type.Str), Field("type", named("Type")), Field("default", nullable(named("Default"))), Field("aliases", nullable(listOf(Type.Str)))))),
         Declared("Default", Shape.Record(Vector(Field("value", Type.Json)))),
         Declared("Case", Shape.Record(Vector(Field("name", Type.Str), Field("fields", nullable(listOf(named("Field")))))))))
   }
@@ -55,7 +55,8 @@ object DescriptorMessage {
   private def fieldsOf(v: Any): Vector[Field] =
     v.asInstanceOf[Vector[Any]].map { x =>
       val f = x.asInstanceOf[Record].fields
-      Field(f(0).asInstanceOf[String], typeOf(f(1)), Option(f(2)).map(_.asInstanceOf[Record].fields(0).asInstanceOf[Json]))
+      Field(f(0).asInstanceOf[String], typeOf(f(1)), Option(f(2)).map(_.asInstanceOf[Record].fields(0).asInstanceOf[Json]),
+        Option(f(3)).map(_.asInstanceOf[Vector[Any]].map(_.asInstanceOf[String])).getOrElse(Vector.empty))
     }
 
   private def typeOf(v: Any): Type = {
@@ -92,7 +93,7 @@ object DescriptorMessage {
   }
 
   private def valueOfFields(fields: Vector[Field]): Vector[Any] =
-    fields.map(f => Record(Vector(f.name, valueOfType(f.tpe), f.default.map(j => Record(Vector(j))).orNull)))
+    fields.map(f => Record(Vector(f.name, valueOfType(f.tpe), f.default.map(j => Record(Vector(j))).orNull, if (f.aliases.isEmpty) null else f.aliases)))
 
   private def valueOfType(t: Type): Any = {
     if (t == null) throw new EncodeException("a type is missing")
