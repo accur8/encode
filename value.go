@@ -316,7 +316,7 @@ func (n *node) appendJSON(b []byte, v Value) ([]byte, error) {
 			}
 		case time.Time:
 			if n.prim == TTimestamp {
-				return AppendJSONTimestamp(b, x), nil
+				return AppendJSONTimestamp(b, x)
 			}
 		case time.Duration:
 			if n.prim == TDuration {
@@ -611,7 +611,7 @@ func (n *node) append(b []byte, v Value) ([]byte, error) {
 			}
 		case time.Time:
 			if n.prim == TTimestamp {
-				return AppendTimestamp(b, x), nil
+				return AppendTimestamp(b, x)
 			}
 		case time.Duration:
 			if n.prim == TDuration {
