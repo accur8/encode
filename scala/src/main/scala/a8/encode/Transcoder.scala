@@ -9,7 +9,8 @@ import scala.collection.mutable
   * Transcoder(writer, reader) compares the two schemas once and refuses a pair it cannot rewrite, naming the type
   * and the field. transcode then follows that plan for each message:
   *
-  *   - a field is matched by name, so fields can be added, dropped and moved;
+  *   - a field is matched by name, or by an alias on either side, so fields can be added, dropped, moved and
+  *     renamed under an alias;
   *   - a field the reader has and the writer does not is given the reader's default, or null when the field is
   *     nullable;
   *   - a field the writer has and the reader does not is passed over;
@@ -229,17 +230,30 @@ object Transcoder {
     }
 
     private def fillRecord(p: Plan, w: Node, r: Node): Unit = {
-      // The writer's fields by name, at their positions in the writer's msgpack form.
-      val position = w.wire.indices.map(at => w.fields(w.wire(at)).lower -> at).toMap
+      // The writer's fields by each of their names, the name and the aliases, at their positions in the writer's
+      // msgpack form. A record's names are distinct, so each name is one field's.
+      val position = w.wire.indices.flatMap { at =>
+        val f = w.fields(w.wire(at))
+        (f.lower +: f.aliases).map(_ -> at)
+      }.toMap
+      // For each of the writer's positions, the reader's field that matched the field there.
+      val claimed = mutable.Map.empty[Int, NodeField]
       p.writerFields = w.fields.length
       p.fields = r.wire.map { i =>
         val rf = r.fields(i)
-        position.get(rf.lower) match {
+        // The writer's fields that share a name with rf (spec/README.md, section 12).
+        val matches = (rf.lower +: rf.aliases).flatMap(position.get).distinct.sorted
+        if (matches.length > 1)
+          throw new EncodeException(s"${r.name}: the reader's ${rf.name} matches two of the writer's fields, ${w.fields(w.wire(matches(0))).name} and ${w.fields(w.wire(matches(1))).name}")
+        matches.headOption match {
           case None =>
             if (rf.hasDefault || nullable(rf.tpe)) new FieldPlan(-1, null, null, rf)
             else throw new EncodeException(s"${r.name}: the reader needs ${rf.name}, the writer's schema has no ${rf.name}, and ${rf.name} has no default")
           case Some(from) =>
             val wf = w.fields(w.wire(from))
+            claimed.get(from).foreach(other =>
+              throw new EncodeException(s"${r.name}: the writer's ${wf.name} matches two of the reader's fields, ${other.name} and ${rf.name}"))
+            claimed(from) = rf
             new FieldPlan(from, at(r.name + "." + rf.name)(plan(wf.tpe, rf.tpe)), wf, rf)
         }
       }

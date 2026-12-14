@@ -6,6 +6,10 @@ by the type's descriptor, with values of the type in both forms and inputs a rea
     scalars.json   every scalar type; a Num past 64 bits and with a scale below zero; a Date, a Time and a Money,
                    their ranges and the texts a reader takes; the range of a Timestamp
     shapes.json    a record with defaults, a list and a Map; enums; a record that holds itself; unions
+    aliases.json   a field read in JSON under its aliases; the descriptors a library refuses for an alias
+
+A group of a file here may instead hold `refusedDescriptor`, and then nothing but its descriptor: the error,
+whole, with which a library refuses to compile the descriptor.
 
 The Go library runs them in vectors_test.go, the Scala library in
 scala/src/test/scala/a8/encode/VectorsTest.scala, and the TypeScript library in ts/test/vectors.test.ts.
@@ -17,6 +21,7 @@ library runs them: Go in transcode_test.go, Scala in TranscoderTest.scala, TypeS
 
     resolve/fields.json   fields added, dropped and changed; enums' cases and unions' members added and missing;
                           a record that holds itself; a nil for a writer's default
+    resolve/aliases.json  a field renamed under an alias, read either way; the pairs an alias cannot settle
 
 ENCODE_PRINT_VECTORS=1 prints what the library makes of each vector in place of holding the library to the file:
 the way to see the bytes of a new vector, which are then checked by hand against the spec before the vector is

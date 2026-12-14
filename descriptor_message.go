@@ -51,6 +51,7 @@ func descriptorOfDescriptor() *Descriptor {
 				{Name: "name", Type: str},
 				{Name: "type", Type: named("Type")},
 				{Name: "default", Type: Type{Kind: TUnion, Members: []Type{named("Default"), {Kind: TNull}}}},
+				{Name: "aliases", Type: Type{Kind: TUnion, Members: []Type{listOf(str), {Kind: TNull}}}},
 			}}},
 			{"Default", Shape{Kind: ShapeRecord, Fields: []Field{
 				{Name: "value", Type: Type{Kind: TJson}},
@@ -190,6 +191,11 @@ func fieldsOf(v Value) []Field {
 		if f.Fields[2] != nil {
 			field.Default = &Default{Value: f.Fields[2].(*Record).Fields[0].(Json)}
 		}
+		if f.Fields[3] != nil {
+			for _, a := range f.Fields[3].([]Value) {
+				field.Aliases = append(field.Aliases, a.(string))
+			}
+		}
 		fields = append(fields, field)
 	}
 	return fields
@@ -278,7 +284,15 @@ func valueOfFields(fields []Field) (Value, error) {
 		if f.Default != nil {
 			def = &Record{[]Value{f.Default.Value}}
 		}
-		out = append(out, &Record{[]Value{f.Name, tpe, def}})
+		var aliases Value
+		if len(f.Aliases) > 0 {
+			list := make([]Value, len(f.Aliases))
+			for j, a := range f.Aliases {
+				list[j] = a
+			}
+			aliases = list
+		}
+		out = append(out, &Record{[]Value{f.Name, tpe, def, aliases}})
 	}
 	return out, nil
 }

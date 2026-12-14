@@ -41,7 +41,7 @@ export const descriptorOfDescriptor: Descriptor = {
         ],
       },
     },
-    { name: "Field", is: { kind: "Record", fields: [{ name: "name", type: str }, { name: "type", type: named("Type") }, { name: "default", type: nullable(named("Default")) }] } },
+    { name: "Field", is: { kind: "Record", fields: [{ name: "name", type: str }, { name: "type", type: named("Type") }, { name: "default", type: nullable(named("Default")) }, { name: "aliases", type: nullable(listOf(str)) }] } },
     { name: "Default", is: { kind: "Record", fields: [{ name: "value", type: { kind: "Json" } }] } },
     { name: "Case", is: { kind: "Record", fields: [{ name: "name", type: str }, { name: "fields", type: nullable(listOf(named("Field"))) }] } },
   ],
@@ -65,6 +65,7 @@ function fieldsOf(v: Value): Field[] {
     const f = (x as Rec).fields;
     const field: Field = { name: f[0] as string, type: typeOf(f[1]!) };
     if (f[2] !== null) field.default = (f[2] as Rec).fields[0] as Json;
+    if (f[3] !== null && (f[3] as Value[]).length > 0) field.aliases = [...(f[3] as string[])];
     return field;
   });
 }
@@ -112,7 +113,7 @@ function descriptorOf(v: Value): Descriptor {
 }
 
 function valueOfFields(fields: Field[]): Value {
-  return fields.map((f) => new Rec([f.name, valueOfType(f.type), f.default === undefined ? null : new Rec([f.default])]));
+  return fields.map((f) => new Rec([f.name, valueOfType(f.type), f.default === undefined ? null : new Rec([f.default]), f.aliases?.length ? [...f.aliases] : null]));
 }
 
 function valueOfType(t: Type): Value {

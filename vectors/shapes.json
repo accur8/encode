@@ -4,16 +4,16 @@
     "descriptor": {
       "types": [
         {"name": "Order", "is": {"case": "Record", "fields": [
-          {"name": "orderId", "type": "Str", "default": null},
-          {"name": "Lines", "type": {"case": "List", "of": {"case": "Named", "name": "Line"}}, "default": {"value": []}},
-          {"name": "note", "type": {"case": "Union", "members": ["Str", "Null"]}, "default": null},
-          {"name": "priority", "type": "Int", "default": {"value": 3}},
-          {"name": "totals", "type": {"case": "Map", "key": "Str", "value": "Num"}, "default": null},
-          {"name": "byLine", "type": {"case": "Map", "key": "Int", "value": {"case": "Named", "name": "Line"}}, "default": {"value": []}}
+          {"name": "orderId", "type": "Str", "default": null, "aliases": null},
+          {"name": "Lines", "type": {"case": "List", "of": {"case": "Named", "name": "Line"}}, "default": {"value": []}, "aliases": null},
+          {"name": "note", "type": {"case": "Union", "members": ["Str", "Null"]}, "default": null, "aliases": null},
+          {"name": "priority", "type": "Int", "default": {"value": 3}, "aliases": null},
+          {"name": "totals", "type": {"case": "Map", "key": "Str", "value": "Num"}, "default": null, "aliases": null},
+          {"name": "byLine", "type": {"case": "Map", "key": "Int", "value": {"case": "Named", "name": "Line"}}, "default": {"value": []}, "aliases": null}
         ]}},
         {"name": "Line", "is": {"case": "Record", "fields": [
-          {"name": "sku", "type": "Str", "default": null},
-          {"name": "qty", "type": "Int", "default": {"value": 1}}
+          {"name": "sku", "type": "Str", "default": null, "aliases": null},
+          {"name": "qty", "type": "Int", "default": {"value": 1}, "aliases": null}
         ]}}
       ],
       "root": {"case": "Named", "name": "Order"}
@@ -64,11 +64,11 @@
         {"name": "Outcome", "is": {"case": "Enum", "cases": [
           {"name": "Ok", "fields": null},
           {"name": "Failed", "fields": [
-            {"name": "reason", "type": "Str", "default": null},
-            {"name": "code", "type": "Int", "default": {"value": 500}}]},
+            {"name": "reason", "type": "Str", "default": null, "aliases": null},
+            {"name": "code", "type": "Int", "default": {"value": 500}, "aliases": null}]},
           {"name": "Retry", "fields": [
-            {"name": "after", "type": "Duration", "default": null},
-            {"name": "then", "type": {"case": "Union", "members": [{"case": "Named", "name": "Outcome"}, "Null"]}, "default": null}]}
+            {"name": "after", "type": "Duration", "default": null, "aliases": null},
+            {"name": "then", "type": {"case": "Union", "members": [{"case": "Named", "name": "Outcome"}, "Null"]}, "default": null, "aliases": null}]}
         ]}}
       ],
       "root": {"case": "Named", "name": "Outcome"}
@@ -95,13 +95,13 @@
     "descriptor": {
       "types": [
         {"name": "Holder", "is": {"case": "Record", "fields": [
-          {"name": "target", "type": {"case": "Named", "name": "Target"}, "default": null},
-          {"name": "maybe", "type": {"case": "Union", "members": ["Bool", {"case": "Named", "name": "Dog"}, "Null"]}, "default": null}
+          {"name": "target", "type": {"case": "Named", "name": "Target"}, "default": null, "aliases": null},
+          {"name": "maybe", "type": {"case": "Union", "members": ["Bool", {"case": "Named", "name": "Dog"}, "Null"]}, "default": null, "aliases": null}
         ]}},
         {"name": "Target", "is": {"case": "Over", "carrier": {"case": "Union", "members": ["Str", "Int", {"case": "Named", "name": "Dog"}, {"case": "Named", "name": "Cat"}, {"case": "Named", "name": "JobUid"}]}}},
         {"name": "Dog", "is": {"case": "Record", "fields": [
-          {"name": "name", "type": "Str", "default": null}, {"name": "breed", "type": "Str", "default": null}]}},
-        {"name": "Cat", "is": {"case": "Record", "fields": [{"name": "name", "type": "Str", "default": null}]}},
+          {"name": "name", "type": "Str", "default": null, "aliases": null}, {"name": "breed", "type": "Str", "default": null, "aliases": null}]}},
+        {"name": "Cat", "is": {"case": "Record", "fields": [{"name": "name", "type": "Str", "default": null, "aliases": null}]}},
         {"name": "JobUid", "is": {"case": "Over", "carrier": "Str"}}
       ],
       "root": {"case": "Named", "name": "Holder"}

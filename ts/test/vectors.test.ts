@@ -19,8 +19,12 @@ const fileSchema = compile({
       is: {
         kind: "Record",
         fields: [
-          { name: "about", type: str }, { name: "descriptor", type: json }, { name: "text", type: str }, { name: "hash", type: str },
-          { name: "values", type: { kind: "List", of: { kind: "Named", name: "Held" } } }, { name: "refused", type: { kind: "List", of: { kind: "Named", name: "Refused" } } },
+          { name: "about", type: str }, { name: "descriptor", type: json },
+          { name: "text", type: str, default: new Json('""') }, { name: "hash", type: str, default: new Json('""') },
+          { name: "values", type: { kind: "List", of: { kind: "Named", name: "Held" } }, default: new Json("[]") },
+          { name: "refused", type: { kind: "List", of: { kind: "Named", name: "Refused" } }, default: new Json("[]") },
+          // refusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else
+          { name: "refusedDescriptor", type: { kind: "Union", members: [str, { kind: "Null" }] } },
         ],
       },
     },
@@ -68,6 +72,11 @@ for (const file of files) {
       const again = descriptorJson(d);
       assert.equal(again, descriptorText, "the descriptor written back");
       assert.equal(descriptorJson(readDescriptor(descriptorMsgpack(d))), again, "the descriptor through msgpack");
+      const refusal = group[6] as string | null;
+      if (refusal !== null) {
+        assert.throws(() => compile(d), (e: unknown) => e instanceof EncodeError && e.message === refusal, `want the refusal ${refusal}`);
+        return;
+      }
       const s = compile(d);
       assert.equal(s.canonicalText, group[2]);
       assert.equal(s.hashHex, group[3]);
@@ -96,7 +105,7 @@ for (const file of files) {
 }
 
 test("the type Descriptor describes itself, with the hash the Go library has", () => {
-  assert.equal(descriptorSchema().hashHex, "ad13d8275ff416ce3eaa50b7ce739fdda3e6a5948874587f15f28cf7ff033782");
+  assert.equal(descriptorSchema().hashHex, "96a06d54246e809b7364e7f1f2cdc4c7180e5d51eb901177e5f1ebe1c81eb4d7");
   assert.deepEqual(readDescriptorJson(descriptorJson(descriptorOfDescriptor)), descriptorOfDescriptor);
   assert.deepEqual(readDescriptor(descriptorMsgpack(descriptorOfDescriptor)), descriptorOfDescriptor);
 });

@@ -4,14 +4,14 @@
     "descriptor": {
       "types": [
         {"name": "Scalars", "is": {"case": "Record", "fields": [
-          {"name": "text", "type": "Str", "default": null},
-          {"name": "count", "type": "Int", "default": null},
-          {"name": "amount", "type": "Num", "default": null},
-          {"name": "on", "type": "Bool", "default": null},
-          {"name": "raw", "type": "Bytes", "default": null},
-          {"name": "at", "type": "Timestamp", "default": null},
-          {"name": "took", "type": "Duration", "default": null},
-          {"name": "any", "type": "Json", "default": null}
+          {"name": "text", "type": "Str", "default": null, "aliases": null},
+          {"name": "count", "type": "Int", "default": null, "aliases": null},
+          {"name": "amount", "type": "Num", "default": null, "aliases": null},
+          {"name": "on", "type": "Bool", "default": null, "aliases": null},
+          {"name": "raw", "type": "Bytes", "default": null, "aliases": null},
+          {"name": "at", "type": "Timestamp", "default": null, "aliases": null},
+          {"name": "took", "type": "Duration", "default": null, "aliases": null},
+          {"name": "any", "type": "Json", "default": null, "aliases": null}
         ]}}
       ],
       "root": {"case": "Named", "name": "Scalars"}
@@ -177,10 +177,10 @@
     "descriptor": {
       "types": [
         {"name": "Dated", "is": {"case": "Record", "fields": [
-          {"name": "day", "type": "Date", "default": null},
-          {"name": "at", "type": {"case": "Union", "members": ["Time", "Null"]}, "default": null},
-          {"name": "price", "type": "Money", "default": {"value": "0 USD"}},
-          {"name": "when", "type": {"case": "Union", "members": ["Time", "Date"]}, "default": null}
+          {"name": "day", "type": "Date", "default": null, "aliases": null},
+          {"name": "at", "type": {"case": "Union", "members": ["Time", "Null"]}, "default": null, "aliases": null},
+          {"name": "price", "type": "Money", "default": {"value": "0 USD"}, "aliases": null},
+          {"name": "when", "type": {"case": "Union", "members": ["Time", "Date"]}, "default": null, "aliases": null}
         ]}}
       ],
       "root": {"case": "Named", "name": "Dated"}

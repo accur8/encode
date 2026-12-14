@@ -2,6 +2,7 @@ package encode
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -12,7 +13,8 @@ import (
 // NewTranscoder compares the two schemas once and refuses a pair it cannot rewrite, naming the type and the
 // field. Transcode then follows that plan for each message:
 //
-//   - a field is matched by name, so fields can be added, dropped and moved;
+//   - a field is matched by name, or by an alias on either side, so fields can be added, dropped, moved and
+//     renamed under an alias;
 //   - a field the reader has and the writer does not is given the reader's default, or null when the field is
 //     nullable;
 //   - a field the writer has and the reader does not is passed over;
@@ -213,23 +215,44 @@ func nullable(n *node) bool {
 }
 
 func (p *planner) fillRecord(pl *plan, w, r *node) error {
-	// The writer's fields by name, at their positions in the writer's msgpack form.
+	// The writer's fields by each of their names, the name and the aliases, at their positions in the writer's
+	// msgpack form. A record's names are distinct, so each name is one field's.
 	position := map[string]int{}
 	for at, i := range w.wire {
 		position[w.fields[i].lower] = at
+		for _, a := range w.fields[i].aliases {
+			position[a] = at
+		}
 	}
+	// claimed: for each of the writer's positions, the reader's field that matched the field there.
+	claimed := map[int]*nodeField{}
 	pl.writerFields = len(w.fields)
 	for _, i := range r.wire {
 		rf := &r.fields[i]
-		at, ok := position[rf.lower]
-		if !ok {
+		// The writer's fields that share a name with rf (spec/README.md, section 12), in the writer's order.
+		var matches []int
+		for _, name := range append([]string{rf.lower}, rf.aliases...) {
+			if j, ok := position[name]; ok && !slices.Contains(matches, j) {
+				matches = append(matches, j)
+			}
+		}
+		slices.Sort(matches)
+		if len(matches) > 1 {
+			return fmt.Errorf("%s: the reader's %s matches two of the writer's fields, %s and %s", r.name, rf.name, w.fields[w.wire[matches[0]]].name, w.fields[w.wire[matches[1]]].name)
+		}
+		if len(matches) == 0 {
 			if rf.hasDefault || nullable(rf.tpe) {
 				pl.fields = append(pl.fields, fieldPlan{from: -1, readerField: rf})
 				continue
 			}
 			return fmt.Errorf("%s: the reader needs %s, the writer's schema has no %s, and %s has no default", r.name, rf.name, rf.name, rf.name)
 		}
+		at := matches[0]
 		wf := &w.fields[w.wire[at]]
+		if other, ok := claimed[at]; ok {
+			return fmt.Errorf("%s: the writer's %s matches two of the reader's fields, %s and %s", r.name, wf.name, other.name, rf.name)
+		}
+		claimed[at] = rf
 		fp, err := p.plan(wf.tpe, rf.tpe)
 		if err != nil {
 			return At(err, r.name+"."+rf.name)

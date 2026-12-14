@@ -1,0 +1,518 @@
+[
+ {
+  "about": "a reader whose field was renamed under an alias reads a writer of the old name",
+  "writer": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "job_uid",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "jobUid",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "job_uid"
+        ]
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "job_uid": "J1",
+     "reason": "x"
+    },
+    "reader": {
+     "jobUid": "J1",
+     "reason": "x"
+    }
+   }
+  ]
+ },
+ {
+  "about": "a reader of the old name reads a writer whose field carries the alias",
+  "writer": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "jobUid",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "job_uid"
+        ]
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "job_uid",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "jobUid": "J1",
+     "reason": "x"
+    },
+    "reader": {
+     "job_uid": "J1",
+     "reason": "x"
+    }
+   }
+  ]
+ },
+ {
+  "about": "two fields renamed from one old name, each under that alias, match; the renamed field moves in the msgpack form",
+  "writer": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "zUid",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "uid"
+        ]
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "aUid",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "UID"
+        ]
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "extra",
+        "type": "Int",
+        "default": {
+         "value": 1
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "zUid": "J1",
+     "reason": "x"
+    },
+    "reader": {
+     "aUid": "J1",
+     "reason": "x",
+     "extra": 1
+    }
+   }
+  ]
+ },
+ {
+  "about": "a field of an enum's case renamed under an alias",
+  "writer": {
+   "types": [
+    {
+     "name": "Outcome",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "Ok",
+        "fields": null
+       },
+       {
+        "name": "Failed",
+        "fields": [
+         {
+          "name": "status",
+          "type": "Int",
+          "default": null
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Outcome"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Outcome",
+     "is": {
+      "case": "Enum",
+      "cases": [
+       {
+        "name": "Ok",
+        "fields": null
+       },
+       {
+        "name": "Failed",
+        "fields": [
+         {
+          "name": "code",
+          "type": "Int",
+          "default": null,
+          "aliases": [
+           "status"
+          ]
+         }
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Outcome"
+   }
+  },
+  "messages": [
+   {
+    "writer": {
+     "case": "Failed",
+     "status": 7
+    },
+    "reader": {
+     "case": "Failed",
+     "code": 7
+    }
+   },
+   {
+    "writer": "Ok",
+    "reader": "Ok"
+   }
+  ]
+ },
+ {
+  "about": "a renamed field whose type also changed is refused at the field, as any field whose type changed",
+  "writer": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "job_uid",
+        "type": "Int",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "jobUid",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "job_uid"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "refused": "Start.jobUid: the writer's type is Int and the reader's is Str"
+ },
+ {
+  "about": "a reader's field that matches two of the writer's fields is refused",
+  "writer": {
+   "types": [
+    {
+     "name": "R",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "b",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "a",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "R"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "R",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "b",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "a"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "R"
+   }
+  },
+  "refused": "R: the reader's b matches two of the writer's fields, a and b"
+ },
+ {
+  "about": "a writer's field that matches two of the reader's fields is refused",
+  "writer": {
+   "types": [
+    {
+     "name": "R",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "a",
+        "type": "Str",
+        "default": null,
+        "aliases": [
+         "b"
+        ]
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "R"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "R",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "b",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "a",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "R"
+   }
+  },
+  "refused": "R: the writer's a matches two of the reader's fields, a and b"
+ },
+ {
+  "about": "a renamed field with no alias is one field taken out and another put in",
+  "writer": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "job_uid",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "reader": {
+   "types": [
+    {
+     "name": "Start",
+     "is": {
+      "case": "Record",
+      "fields": [
+       {
+        "name": "jobUid",
+        "type": "Str",
+        "default": null
+       },
+       {
+        "name": "reason",
+        "type": "Str",
+        "default": null
+       }
+      ]
+     }
+    }
+   ],
+   "root": {
+    "case": "Named",
+    "name": "Start"
+   }
+  },
+  "refused": "Start: the reader needs jobUid, the writer's schema has no jobUid, and jobUid has no default"
+ }
+]

@@ -17,7 +17,9 @@ type vectorGroup struct {
 	Descriptor json.RawMessage `json:"descriptor"`
 	Text       string          `json:"text"`
 	Hash       string          `json:"hash"`
-	Values     []struct {
+	// RefusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else.
+	RefusedDescriptor string `json:"refusedDescriptor"`
+	Values            []struct {
 		JSON    json.RawMessage   `json:"json"`
 		Msgpack string            `json:"msgpack"`
 		Reads   []json.RawMessage `json:"reads"`
@@ -59,6 +61,12 @@ func TestVectors(t *testing.T) {
 			d, err := ReadDescriptorJSON(group.Descriptor)
 			if err != nil {
 				t.Errorf("%s: the descriptor: %v", where, err)
+				continue
+			}
+			if group.RefusedDescriptor != "" {
+				if _, err := Compile(d); err == nil || err.Error() != group.RefusedDescriptor {
+					t.Errorf("%s: %v; want the refusal %q", where, err, group.RefusedDescriptor)
+				}
 				continue
 			}
 			again, err := d.JSON()
