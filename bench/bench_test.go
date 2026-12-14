@@ -46,7 +46,7 @@ func TestSameMessage(t *testing.T) {
 	o, s := sample(), schema(t)
 	// One tag: a Go map has no order, and the two writers must be held to one text.
 	o.Tags = map[string]int64{"gift": 1}
-	packed, text := o.Append(nil), o.AppendJSON(nil)
+	packed, text := mustAppend(o.Append(nil)), mustAppend(o.AppendJSON(nil))
 	v, err := s.DecodeJSON(text, encode.RefuseUnknown)
 	if err != nil {
 		t.Fatal(err)
@@ -66,13 +66,13 @@ func TestSameMessage(t *testing.T) {
 	if err := fromText.ReadJSON(jr); err != nil || jr.Done() != nil || !reflect.DeepEqual(&fromText, o) {
 		t.Errorf("JSON read back %+v, %v", fromText, err)
 	}
-	t.Logf("msgpack %d bytes, JSON %d bytes", len(o.Append(nil)), len(text))
+	t.Logf("msgpack %d bytes, JSON %d bytes", len(mustAppend(o.Append(nil))), len(text))
 }
 
 func BenchmarkEncode(b *testing.B) {
 	o, s := sample(), schema(b)
 	p := samplePB(o)
-	v, err := s.Decode(o.Append(nil))
+	v, err := s.Decode(mustAppend(o.Append(nil)))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -80,7 +80,9 @@ func BenchmarkEncode(b *testing.B) {
 		b.ReportAllocs()
 		buf := make([]byte, 0, 1024)
 		for i := 0; i < b.N; i++ {
-			buf = o.Append(buf[:0])
+			if buf, err = o.Append(buf[:0]); err != nil {
+				b.Fatal(err)
+			}
 		}
 		b.SetBytes(int64(len(buf)))
 	})
@@ -88,7 +90,9 @@ func BenchmarkEncode(b *testing.B) {
 		b.ReportAllocs()
 		buf := make([]byte, 0, 1024)
 		for i := 0; i < b.N; i++ {
-			buf = o.AppendJSON(buf[:0])
+			if buf, err = o.AppendJSON(buf[:0]); err != nil {
+				b.Fatal(err)
+			}
 		}
 		b.SetBytes(int64(len(buf)))
 	})
@@ -129,7 +133,7 @@ func BenchmarkEncode(b *testing.B) {
 
 func BenchmarkDecode(b *testing.B) {
 	o, s := sample(), schema(b)
-	packed, text := o.Append(nil), o.AppendJSON(nil)
+	packed, text := mustAppend(o.Append(nil)), mustAppend(o.AppendJSON(nil))
 	pb, _ := proto.Marshal(samplePB(o))
 	std, _ := json.Marshal(o)
 	b.Run("encode-msgpack", func(b *testing.B) {
@@ -190,4 +194,12 @@ func BenchmarkDecode(b *testing.B) {
 			}
 		}
 	})
+}
+
+// mustAppend is the bytes an Append of the sample wrote: the sample is always written.
+func mustAppend(b []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return b
 }

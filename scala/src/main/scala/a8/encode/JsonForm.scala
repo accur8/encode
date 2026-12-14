@@ -256,11 +256,22 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
       while (k < b.length && b(k) != '"' && b(k) != '\\') k += 1
       if (k < b.length && b(k) == '"') {
         val millis = Prims.timestampMillis(b, i + 1, k)
-        if (millis != Prims.NotATimestamp) { i = k + 1; return Instant.ofEpochMilli(millis) }
+        if (millis != Prims.NotATimestamp) { i = k + 1; return inRange(millis, new String(b, at + 1, k - at - 1, StandardCharsets.ISO_8859_1), at) }
       }
     }
     val written = text("a Timestamp, as text")
-    Prims.parseTimestamp(written).getOrElse(throw new EncodeException("a Timestamp is written 2026-10-26T14:30:00Z, not \"" + written + "\" at byte " + at))
+    val bytes = written.trim.getBytes(StandardCharsets.ISO_8859_1)
+    val millis = Prims.timestampMillis(bytes, 0, bytes.length)
+    if (millis == Prims.NotATimestamp)
+      throw new EncodeException("a Timestamp is written 2026-10-26T14:30:00Z, not \"" + written + "\" at byte " + at)
+    inRange(millis, written, at)
+  }
+
+  /** The Timestamp of millis, read from the text written at byte at: one outside the years 0000 to 9999 is refused. */
+  private def inRange(millis: Long, written: String, at: Int): Instant = {
+    if (millis < Prims.MinTimestampMillis || millis > Prims.MaxTimestampMillis)
+      throw new EncodeException("the Timestamp \"" + written + "\" at byte " + at + " is outside the years 0000 to 9999")
+    Instant.ofEpochMilli(millis)
   }
 
   def duration(): Duration = {

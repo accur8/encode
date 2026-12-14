@@ -1,8 +1,7 @@
 package a8.encode
 
 import java.math.{BigDecimal, BigInteger}
-import java.time.{DateTimeException, Duration, Instant, LocalDate, LocalTime, ZoneOffset}
-import java.time.format.DateTimeFormatter
+import java.time.{DateTimeException, Duration, Instant, LocalDate, LocalTime}
 import java.nio.charset.StandardCharsets
 
 /** Json is any JSON value, held as the value's text (spec/README.md, sections 3 and 4). */
@@ -308,16 +307,41 @@ object Prims {
     Money(amount, parts(1))
   }
 
-  private val timestampFormat = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC)
-
   private val MillisPerDay = 86400000L
 
-  /** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". */
+  /** The first and the last millisecond of a Timestamp, 0000-01-01T00:00:00.000Z and 9999-12-31T23:59:59.999Z: the
+    * instants a year of four digits writes. In msgpack and in JSON alike, a reader refuses a Timestamp outside them
+    * and a writer refuses to write one.
+    */
+  inline val MinTimestampMillis = -62167219200000L
+  inline val MaxTimestampMillis = 253402300799999L
+
+  /** The milliseconds since 1970 of a Timestamp a writer writes; a Timestamp outside the years 0000 to 9999 is
+    * refused.
+    */
+  def timestampWritten(t: Instant): Long = {
+    // Seconds first: toEpochMilli fails on an Instant past what a Long of milliseconds holds.
+    val seconds = t.getEpochSecond
+    if (seconds < MinTimestampMillis / 1000 || seconds > MaxTimestampMillis / 1000)
+      throw new EncodeException(s"the Timestamp $t is outside the years 0000 to 9999")
+    t.toEpochMilli
+  }
+
+  /** The Timestamp of a count of milliseconds a reader read: one outside the years 0000 to 9999 is refused. */
+  def timestampRead(millis: Long, at: Int): Instant = {
+    if (millis < MinTimestampMillis || millis > MaxTimestampMillis)
+      throw new EncodeException(s"the Timestamp of $millis ms at byte $at is outside the years 0000 to 9999")
+    Instant.ofEpochMilli(millis)
+  }
+
+  /** A Timestamp as text: UTC, to the millisecond, "2026-10-26T14:30:00.000Z". A Timestamp outside the years 0000
+    * to 9999 is refused.
+    */
   def timestampText(t: Instant): String = { val b = new Buf(24); putTimestamp(b, t); b.toString }
 
   /** Writes a Timestamp's text. */
   def putTimestamp(b: Buf, t: Instant): Unit = {
-    val ms = t.toEpochMilli
+    val ms = timestampWritten(t)
     val ofDay = Math.floorMod(ms, MillisPerDay).toInt
     // The date of a count of days since 1970, in the calendar of today run back and forward without end.
     val z = Math.floorDiv(ms, MillisPerDay) + 719468
@@ -328,7 +352,6 @@ object Prims {
     val mp = (5 * dayOfYear + 2) / 153
     val month = if (mp < 10) mp + 3 else mp - 9
     val year = yearOfEra + era * 400 + (if (month <= 2) 1 else 0)
-    if (year < 0 || year > 9999) { b.putAscii(timestampFormat.format(t)); return }
     b.putDigits(year.toInt, 4); b.put('-'); b.putDigits(month, 2); b.put('-'); b.putDigits(dayOfYear - (153 * mp + 2) / 5 + 1, 2)
     b.put('T'); b.putDigits(ofDay / 3600000, 2); b.put(':'); b.putDigits(ofDay / 60000 % 60, 2); b.put(':'); b.putDigits(ofDay / 1000 % 60, 2)
     b.put('.'); b.putDigits(ofDay % 1000, 3); b.put('Z')
@@ -394,12 +417,13 @@ object Prims {
   }
 
   /** A Timestamp written as text, with any offset, space around the text allowed. A part finer than the
-    * millisecond is dropped.
+    * millisecond is dropped. None also for text whose instant, in UTC, is outside the years 0000 to 9999.
     */
   def parseTimestamp(text: String): Option[Instant] = {
     val b = text.trim.getBytes(StandardCharsets.ISO_8859_1)
     val millis = timestampMillis(b, 0, b.length)
-    if (millis == NotATimestamp) None else Some(Instant.ofEpochMilli(millis))
+    if (millis == NotATimestamp || millis < MinTimestampMillis || millis > MaxTimestampMillis) None
+    else Some(Instant.ofEpochMilli(millis))
   }
 
   /** Where the JSON value that begins at b(from) ends, or -1 when the bytes from there are not one JSON value by

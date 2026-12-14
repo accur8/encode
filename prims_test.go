@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestNumForms: a Num's msgpack bytes and JSON text, and each read back to the same coefficient and scale.
@@ -127,6 +128,47 @@ func TestFinerThanMillisecond(t *testing.T) {
 		if err != nil || d.Milliseconds() != want {
 			t.Errorf("Duration %s: %v, %v; want %d ms", text, d, err, want)
 		}
+	}
+}
+
+// TestTimestampRange: the first and the last millisecond of a Timestamp are written in both forms, and a writer
+// refuses one outside them; through a Schema, the error names the field.
+func TestTimestampRange(t *testing.T) {
+	first, last := time.UnixMilli(minTimestampMillis), time.UnixMilli(maxTimestampMillis)
+	for _, tc := range []struct {
+		t    time.Time
+		text string
+	}{{first, `"0000-01-01T00:00:00.000Z"`}, {last, `"9999-12-31T23:59:59.999Z"`}, {last.Add(999999), `"9999-12-31T23:59:59.999Z"`}} {
+		b, err := AppendJSONTimestamp(nil, tc.t)
+		if err != nil || string(b) != tc.text {
+			t.Errorf("%v in JSON: %s, %v; want %s", tc.t, b, err, tc.text)
+		}
+		if _, err := AppendTimestamp(nil, tc.t); err != nil {
+			t.Errorf("%v in msgpack: %v", tc.t, err)
+		}
+	}
+	for _, out := range []time.Time{first.Add(-time.Nanosecond), last.Add(time.Millisecond), time.Date(-300000000, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(300000000, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		if b, err := AppendJSONTimestamp([]byte("x"), out); err == nil || !strings.Contains(err.Error(), "outside the years 0000 to 9999") || string(b) != "x" {
+			t.Errorf("%v in JSON: %q, %v; want refused", out, b, err)
+		}
+		if _, err := AppendTimestamp(nil, out); err == nil || !strings.Contains(err.Error(), "outside the years 0000 to 9999") {
+			t.Errorf("%v in msgpack: %v; want refused", out, err)
+		}
+	}
+	d, err := ReadDescriptorJSON([]byte(`{"types": [{"name": "Order", "is": {"case": "Record", "fields": [{"name": "placed", "type": "Timestamp", "default": null}]}}], "root": {"case": "Named", "name": "Order"}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Compile(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	order := &Record{Fields: []Value{last.Add(time.Millisecond)}}
+	if _, err := s.Encode(order); err == nil || !strings.Contains(err.Error(), "Order.placed") {
+		t.Errorf("a Timestamp of the year 10000 in msgpack: %v; want an error at Order.placed", err)
+	}
+	if _, err := s.EncodeJSON(order); err == nil || !strings.Contains(err.Error(), "Order.placed") {
+		t.Errorf("a Timestamp of the year 10000 in JSON: %v; want an error at Order.placed", err)
 	}
 }
 

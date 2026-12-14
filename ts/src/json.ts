@@ -12,7 +12,7 @@
 //   an enum's case   the case's name, or {"case": name, ...the case's fields} for a case with fields
 //   a union          {"the member's type": value}
 
-import { EncodeError, Json, Money, Num, PlainDate, PlainTime, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, parseTimestamp, timestampMillis, timestampText, unbase64 } from "./prims.js";
+import { EncodeError, Json, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, timestampMillis, timestampText, unbase64 } from "./prims.js";
 
 const INT64_MAX = 9223372036854775807n;
 const INT64_MIN = -9223372036854775808n;
@@ -371,14 +371,15 @@ export class JsonReader {
         const millis = timestampMillis(s, at + 1, close);
         if (!Number.isNaN(millis)) {
           this.i = close + 1;
-          return new Date(millis);
+          return timestampInRange(millis, s.slice(at + 1, close), at);
         }
       }
     }
     const written = this.text("a Timestamp, as text");
-    const t = parseTimestamp(written);
-    if (t === undefined) throw new EncodeError(`a Timestamp is written 2026-10-26T14:30:00Z, not "${written}" at byte ${at}`);
-    return t;
+    const trimmed = written.trim();
+    const millis = timestampMillis(trimmed, 0, trimmed.length);
+    if (Number.isNaN(millis)) throw new EncodeError(`a Timestamp is written 2026-10-26T14:30:00Z, not "${written}" at byte ${at}`);
+    return timestampInRange(millis, written, at);
   }
 
   /** A Duration, in milliseconds. */
@@ -683,4 +684,10 @@ export class JsonReader {
       at(name, () => this.skip());
     }
   }
+}
+
+/** The Timestamp of millis, read from the text written at byte at: one outside the years 0000 to 9999 is refused. */
+function timestampInRange(millis: number, written: string, at: number): Date {
+  if (millis < MIN_TIMESTAMP_MILLIS || millis > MAX_TIMESTAMP_MILLIS) throw new EncodeError(`the Timestamp "${written}" at byte ${at} is outside the years 0000 to 9999`);
+  return new Date(millis);
 }

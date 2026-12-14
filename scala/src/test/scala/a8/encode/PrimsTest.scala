@@ -213,6 +213,27 @@ class PrimsTest extends munit.FunSuite {
     refused("the year -1", "outside the years 0000 to 9999")(new JsonWriter().date(java.time.LocalDate.of(-1, 12, 31)))
   }
 
+  test("a Timestamp is from 0000-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z; a writer refuses one outside, naming the field") {
+    import java.time.Instant
+    assertEquals(Prims.timestampText(Instant.ofEpochMilli(Prims.MinTimestampMillis)), "0000-01-01T00:00:00.000Z")
+    assertEquals(Prims.timestampText(Instant.ofEpochMilli(Prims.MaxTimestampMillis)), "9999-12-31T23:59:59.999Z")
+    assertEquals(Prims.timestampText(Instant.ofEpochMilli(Prims.MaxTimestampMillis).plusNanos(999999)), "9999-12-31T23:59:59.999Z")
+    for (t <- Seq(Instant.ofEpochMilli(Prims.MinTimestampMillis - 1), Instant.ofEpochMilli(Prims.MaxTimestampMillis + 1),
+        Instant.ofEpochMilli(Prims.MinTimestampMillis).minusNanos(1), Instant.MIN, Instant.MAX)) {
+      refused(s"$t in JSON", "outside the years 0000 to 9999")(Prims.timestampText(t))
+      refused(s"$t in JSON", "outside the years 0000 to 9999")(new JsonWriter().timestamp(t))
+      refused(s"$t in msgpack", "outside the years 0000 to 9999")(new Writer().timestamp(t))
+    }
+    // generated code writes each field in Encode.at, so the error says which field
+    val tooLate = Instant.ofEpochMilli(Prims.MaxTimestampMillis + 1)
+    refused("a Timestamp of the year 10000, as generated code writes one", "Order.placed: the Timestamp")(
+      Encode.at("Order.placed")(new Writer().timestamp(tooLate)))
+    // and so does a Schema
+    val s = Schema.compile(Descriptor(root = Type.Named("Order"), types = Vector(Declared("Order", Shape.Record(Vector(Field("placed", Type.Timestamp)))))))
+    refused("a Timestamp of the year 10000 in msgpack", "Order.placed")(s.encode(Record(Vector(tooLate))))
+    refused("a Timestamp of the year 10000 in JSON", "Order.placed")(s.encodeJson(Record(Vector(tooLate))))
+  }
+
   test("a Time is cut to the millisecond when it is written") {
     val t = java.time.LocalTime.of(14, 30, 0, 120999999)
     val w = new Writer; w.time(t)

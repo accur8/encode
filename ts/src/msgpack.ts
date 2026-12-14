@@ -13,7 +13,7 @@
 // A field's name is not on the wire: the writer and the reader hold the same schema hash, which says they agree
 // on the fields and their order.
 
-import { EncodeError, Json, MAX_DURATION_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson } from "./prims.js";
+import { EncodeError, Json, MAX_DURATION_MILLIS, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson, timestampWritten } from "./prims.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -232,10 +232,9 @@ export class Writer {
     this.int(n.scale);
   }
 
+  /** A Timestamp: one outside the years 0000 to 9999 is refused. */
   timestamp(t: Date): void {
-    const millis = t.getTime();
-    if (Number.isNaN(millis)) throw new EncodeError("the Date is not a time, and a Timestamp is one");
-    this.int(millis);
+    this.int(timestampWritten(t));
   }
 
   /** A Duration, in milliseconds: a part of a millisecond is dropped. */
@@ -535,8 +534,7 @@ export class Reader {
   timestamp(): Date {
     const at = this.i;
     const millis = this.bigInt();
-    // A Date holds 8.64e15 milliseconds either side of 1970.
-    if (millis > 8640000000000000n || millis < -8640000000000000n) throw new EncodeError(`the Timestamp ${millis} at byte ${at} is past what a Date holds`);
+    if (millis > BigInt(MAX_TIMESTAMP_MILLIS) || millis < BigInt(MIN_TIMESTAMP_MILLIS)) throw new EncodeError(`the Timestamp of ${millis} ms at byte ${at} is outside the years 0000 to 9999`);
     return new Date(Number(millis));
   }
 

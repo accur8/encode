@@ -95,6 +95,27 @@
     ]
   },
   {
+    "about": "a Timestamp: milliseconds since 1970, from 0000-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z in both forms",
+    "descriptor": {"types": [], "root": "Timestamp"},
+    "text": "timestamp",
+    "hash": "323748f86a762247e6631bc01c26fb22c63fd0176a2e1db7b0d5b78de228cd86",
+    "values": [
+      {"json": "0000-01-01T00:00:00.000Z", "msgpack": "d3ffffc77590fba000", "reads": ["0000-01-01T01:00:00+01:00"]},
+      {"json": "9999-12-31T23:59:59.999Z", "msgpack": "d30000e677d21fdbff", "reads": ["9999-12-31T22:59:59.999-01:00", "9999-12-31T23:59:59.9999999Z"]}
+    ],
+    "refused": [
+      {"msgpack": "d3ffffc77590fb9fff", "at": ""},
+      {"msgpack": "d30000e677d21fdc00", "at": ""},
+      {"json": "0000-01-01T00:30:00+01:00", "at": ""},
+      {"json": "9999-12-31T23:30:00-01:00", "at": ""},
+      {"json": "10000-01-01T00:00:00.000Z", "at": ""},
+      {"json": "+10000-01-01T00:00:00.000Z", "at": ""},
+      {"json": "+010000-01-01T00:00:00.000Z", "at": ""},
+      {"json": "-0001-12-31T23:59:59.999Z", "at": ""},
+      {"json": "-000001-12-31T23:59:59.999Z", "at": ""}
+    ]
+  },
+  {
     "about": "a Time: milliseconds since midnight; a reader takes the seconds with no fraction, or a finer one, which it cuts",
     "descriptor": {"types": [], "root": "Time"},
     "text": "time",

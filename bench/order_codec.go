@@ -7,7 +7,7 @@ import (
 // The codec of Order, as a generator writes one: every value goes straight between the bytes and the struct.
 // msgpack fields are in the order of the names: customer, id, lines, note, placed, priority, rush, status, tags.
 
-func (m *Order) Append(b []byte) []byte {
+func (m *Order) Append(b []byte) (_ []byte, err error) {
 	b = encode.AppendArrayLen(b, 9)
 	b = encode.AppendStr(b, m.Customer)
 	b = encode.AppendStr(b, m.ID)
@@ -24,7 +24,9 @@ func (m *Order) Append(b []byte) []byte {
 	} else {
 		b = encode.AppendStr(b, *m.Note)
 	}
-	b = encode.AppendTimestamp(b, m.Placed)
+	if b, err = encode.AppendTimestamp(b, m.Placed); err != nil {
+		return nil, encode.At(err, "Order.placed")
+	}
 	b = encode.AppendInt(b, m.Priority)
 	b = encode.AppendBool(b, m.Rush)
 	b = encode.AppendInt(b, int64(m.Status))
@@ -33,7 +35,7 @@ func (m *Order) Append(b []byte) []byte {
 		b = encode.AppendStr(b, k)
 		b = encode.AppendInt(b, v)
 	}
-	return b
+	return b, nil
 }
 
 func (m *Order) Read(r *encode.Reader) error {
@@ -109,12 +111,14 @@ func (m *Order) Read(r *encode.Reader) error {
 	return nil
 }
 
-func (m *Order) AppendJSON(b []byte) []byte {
+func (m *Order) AppendJSON(b []byte) (_ []byte, err error) {
 	first := true
 	b = append(b, '{')
 	b = encode.AppendJSONStr(encode.AppendJSONField(b, &first, `"id":`), m.ID)
 	b = encode.AppendJSONStr(encode.AppendJSONField(b, &first, `"customer":`), m.Customer)
-	b = encode.AppendJSONTimestamp(encode.AppendJSONField(b, &first, `"placed":`), m.Placed)
+	if b, err = encode.AppendJSONTimestamp(encode.AppendJSONField(b, &first, `"placed":`), m.Placed); err != nil {
+		return nil, encode.At(err, "Order.placed")
+	}
 	b = encode.AppendJSONInt(encode.AppendJSONField(b, &first, `"priority":`), m.Priority)
 	b = encode.AppendJSONBool(encode.AppendJSONField(b, &first, `"rush":`), m.Rush)
 	b = encode.AppendJSONStr(encode.AppendJSONField(b, &first, `"status":`), statusNames[m.Status])
@@ -148,7 +152,7 @@ func (m *Order) AppendJSON(b []byte) []byte {
 		b = append(b, ']')
 	}
 	b = append(b, ']')
-	return append(b, '}')
+	return append(b, '}'), nil
 }
 
 func (m *Order) ReadJSON(r *encode.JSONReader) error {
