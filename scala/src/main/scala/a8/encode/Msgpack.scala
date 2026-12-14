@@ -89,7 +89,8 @@ final class Writer(val buf: Buf = new Buf) {
     int(n.scale.toLong)
   }
 
-  def timestamp(t: Instant): Unit = int(t.toEpochMilli)
+  /** A Timestamp: one outside the years 0000 to 9999 is refused. */
+  def timestamp(t: Instant): Unit = int(Prims.timestampWritten(t))
 
   def duration(d: Duration): Unit = int(Prims.millis(d))
 
@@ -320,7 +321,8 @@ final class Reader(private[encode] val b: Array[Byte]) {
     if (large == null) BigDecimal.valueOf(small, scale.toInt) else new BigDecimal(large, scale.toInt)
   }
 
-  def timestamp(): Instant = Instant.ofEpochMilli(int())
+  /** A Timestamp: a count of milliseconds outside the years 0000 to 9999 is refused. */
+  def timestamp(): Instant = { val at = i; Prims.timestampRead(int(), at) }
 
   /** A count of milliseconds. A count longer than a Duration holds in every library, about 292 years, is
     * refused.

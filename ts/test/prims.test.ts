@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { EncodeError, JsonReader, JsonWriter, Money, Num, PlainDate, PlainTime, Reader, Writer, base64, durationText, isJson, parseDuration, parseTimestamp, timestampText, unbase64 } from "../src/index.js";
+import { EncodeError, JsonReader, JsonWriter, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, Rec, Reader, Writer, base64, compile, readDescriptorJson, durationText, isJson, parseDuration, parseTimestamp, timestampText, unbase64 } from "../src/index.js";
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -183,11 +183,24 @@ test("a Timestamp's date and time are held to the calendar", () => {
     assert.equal(parseTimestamp(t.toISOString())?.getTime(), t.getTime());
     assert.equal(timestampText(t), t.toISOString());
   }
-  // a year of other than four digits is written as Date writes one
-  assert.equal(timestampText(new Date(-62198755200000)), "-000001-01-01T00:00:00.000Z");
-  assert.equal(timestampText(new Date(253402300800000)), "+010000-01-01T00:00:00.000Z");
   assert.equal(timestampText(new Date(-1)), "1969-12-31T23:59:59.999Z");
   refused("a Date that is no time", "is not a time", () => timestampText(new Date(NaN)));
+});
+
+test("a Timestamp is from 0000-01-01T00:00:00.000Z to 9999-12-31T23:59:59.999Z; a writer refuses one outside, naming the field", () => {
+  assert.equal(timestampText(new Date(MIN_TIMESTAMP_MILLIS)), "0000-01-01T00:00:00.000Z");
+  assert.equal(timestampText(new Date(MAX_TIMESTAMP_MILLIS)), "9999-12-31T23:59:59.999Z");
+  for (const millis of [MIN_TIMESTAMP_MILLIS - 1, MAX_TIMESTAMP_MILLIS + 1, -8640000000000000, 8640000000000000]) {
+    const t = new Date(millis);
+    refused(`${millis} ms in JSON`, "outside the years 0000 to 9999", () => timestampText(t));
+    refused(`${millis} ms in JSON`, "outside the years 0000 to 9999", () => new JsonWriter().timestamp(t));
+    refused(`${millis} ms in msgpack`, "outside the years 0000 to 9999", () => new Writer().timestamp(t));
+  }
+  // through a Schema, the error says which field
+  const s = compile(readDescriptorJson('{"types": [{"name": "Order", "is": {"case": "Record", "fields": [{"name": "placed", "type": "Timestamp", "default": null}]}}], "root": {"case": "Named", "name": "Order"}}'));
+  const order = new Rec([new Date(MAX_TIMESTAMP_MILLIS + 1)]);
+  refused("a Timestamp of the year 10000 in msgpack", "Order.placed", () => s.encode(order));
+  refused("a Timestamp of the year 10000 in JSON", "Order.placed", () => s.encodeJson(order));
 });
 
 test("an Int in every msgpack width, as a number and as a bigint", () => {
