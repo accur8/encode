@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [go, scala, ts, ts-browser]
+        library: [go, scala, java, ts, ts-browser]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -24,6 +24,7 @@ jobs:
           case "${{ matrix.library }}" in
             go)    nix develop --command bash -c 'test -z "$(gofmt -l .)" && go vet ./... && go test ./... && cd bench && go test ./...' ;;
             scala) nix develop --command bash -c 'cd scala && sbt -batch test bench/test' ;;
+            java)  nix develop .#java --command bash -c 'cd java && sbt -batch test' ;;
             ts)    nix develop --command bash -c 'cd ts && npm ci && npm test' ;;
             ts-browser) nix develop .#browser --command bash -c 'cd ts && npm ci && npm run test:browser' ;;
           esac

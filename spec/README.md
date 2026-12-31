@@ -47,8 +47,8 @@ An `Int` in TypeScript. A number of JavaScript holds an integer exactly only bel
 `Int` reaches 2^63-1. The TypeScript library reads an `Int` either way, by the reader's choice: `int()` answers a
 number and refuses an `Int` of 2^53 or more either side of zero, in both forms, with an error at the place;
 `bigInt()` answers every `Int`. Its Schema holds every `Int` as a bigint. A codec generated in TypeScript from a
-model holds an `Int` as a number, so it refuses a message with such an `Int`, which the Go and the Scala codecs
-read. The refusal is never a rounding: no `Int` is read as a different number. A field whose values reach 2^53 (a
+model holds an `Int` as a number, so it refuses a message with such an `Int`, which the Go, the Scala and the Java
+codecs read. The refusal is never a rounding: no `Int` is read as a different number. A field whose values reach 2^53 (a
 time in nanoseconds, a 64-bit hash or id) is to carry a mark in the model, and a generated TypeScript codec is to
 hold a marked field as a bigint. The mark changes neither the canonical text nor the schema hash: the field is an
 `Int` in every form and every language. No mark is built: the first field that needs one builds it (section 7,
@@ -188,7 +188,7 @@ Reading:
 - A field the object does not have is given the field's default; a field with no default that is nullable is
   null; a field with neither is an error.
 - A member the record does not have is an error that says the member's name and the record's fields. A reader
-  can be told to read past such members: Go `JSONReader.PassUnknown`, Scala and TypeScript `passUnknown`.
+  can be told to read past such members: Go `JSONReader.PassUnknown`, Scala, Java and TypeScript `passUnknown`.
 - The member `"case"` of an enum's case may come anywhere in the object. `case` is not a field's name: the
   checkpoint language reserves the word.
 - A reader fails at the first problem, and the error says where: the message's name, then the fields down to the
@@ -254,7 +254,7 @@ libraries differ, the point says how.
 
 ## 8. The descriptor
 
-Every library reads a descriptor: Go `CompileDescriptorJSON`, Scala `Schema.compileDescriptorJson`, TypeScript
+Every library reads a descriptor: Go `CompileDescriptorJSON`, Scala and Java `Schema.compileDescriptorJson`, TypeScript
 `compileDescriptorJson`. Every vector is run by one. Of the points at the section's end, one is not settled.
 
 The canonical text says what the msgpack form depends on and no more. The JSON form depends on three things the
@@ -341,7 +341,7 @@ and `Money` are.
 
 A reader that holds the writer's descriptor and its own *transcodes* a msgpack message: rewrites the message
 into the msgpack form of the reader's schema, which the reader then reads as usual. Every library does this: Go
-`NewTranscoder` and `Transcode`, Scala `Transcoder(writer, reader).transcode`, TypeScript
+`NewTranscoder` and `Transcode`, Scala `Transcoder(writer, reader).transcode`, Java and TypeScript
 `new Transcoder(writer, reader).transcode`. The vectors are `vectors/resolve/`, and every library runs them.
 
 A transcoder compares the two schemas once, and refuses a pair it cannot rewrite with an error that names the type
@@ -408,7 +408,7 @@ descriptor a caller sends is untrusted input and is kept in a cache of at most 4
 each transcoder it makes, one per pair of hashes, in a cache of at most 4096. Neither cache evicts: when one is
 full, the context compiles the sent descriptor or makes the transcoder for the call at hand and does not keep it,
 and what the cache holds stays for the life of the process. Every library has the two caps, Go `maxSentSchemas`,
-Scala `MarshalContext.maxSentSchemas`, TypeScript `MAX_SENT_SCHEMAS`. A resolver that fails, or passes the
+Scala `MarshalContext.maxSentSchemas`, Java and TypeScript `MAX_SENT_SCHEMAS`. A resolver that fails, or passes the
 context's timeout, is the same as one that answers unknown, and its failure is named in any refusal
 that follows. A server that finds no schema of a caller's hash asks the caller for its descriptors, as it did
 before there was a registry.
@@ -436,16 +436,16 @@ most *seen every* for any running program.
 | seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 
-**Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala blocks
-its thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
+**Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala and
+Java block their thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
 
-| | Go | Scala | TypeScript |
-|---|---|---|---|
-| the shared context | `encode.Marshal()` | `MarshalContext.shared` | `MarshalContext.shared` |
-| the resolver | `encode.Resolver` | `a8.encode.Resolver` | `Resolver` |
-| before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `await m.writing(codec)` |
-| a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
-| a hash read by other means | `m.Seen(hash)` | `m.seen(hash)` | `m.seen(hash)` |
+| | Go | Scala | Java | TypeScript |
+|---|---|---|---|---|
+| the shared context | `encode.Marshal()` | `MarshalContext.shared` | `MarshalContext.SHARED` | `MarshalContext.shared` |
+| the resolver | `encode.Resolver` | `a8.encode.Resolver` | `io.accur8.encode.Resolver` | `Resolver` |
+| before a write | `encode.Writing(ctx, m, codec)` | `m.writing(codec)` | `m.writing(codec)` | `await m.writing(codec)` |
+| a message under a hash | `encode.DecodeFrom(ctx, m, codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `m.decodeFrom(codec, hash, bytes)` | `await m.decodeFrom(codec, hash, bytes)` |
+| a hash read by other means | `m.Seen(hash)` | `m.seen(hash)` | `m.seen(hash)` | `m.seen(hash)` |
 
 ## 12. A field's aliases
 

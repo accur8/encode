@@ -12,12 +12,13 @@ A group of a file here may instead hold `refusedDescriptor`, and then nothing bu
 whole, with which a library refuses to compile the descriptor.
 
 The Go library runs them in vectors_test.go, the Scala library in
-scala/src/test/scala/a8/encode/VectorsTest.scala, and the TypeScript library in ts/test/vectors.test.ts.
+scala/src/test/scala/a8/encode/VectorsTest.scala, the Java library in
+java/src/test/java/io/accur8/encode/VectorsTest.java, and the TypeScript library in ts/test/vectors.test.ts.
 resolve/ holds the vectors of transcoding (spec/README.md, section 10). A group pairs a writer's descriptor with a
 reader's: `messages`, each a value the writer writes (`writer`, in JSON, or `writerMsgpack`, in hex) and what the
 reader reads once the message is transcoded (`reader`, in JSON); `refused`, the error that refuses the pair; and
 `refusedMessages`, each a value whose transcoding is refused, and where the error says the problem is. Every
-library runs them: Go in transcode_test.go, Scala in TranscoderTest.scala, TypeScript in test/transcode.test.ts.
+library runs them: Go in transcode_test.go, Scala in TranscoderTest.scala, Java in TranscoderTest.java, TypeScript in test/transcode.test.ts.
 
     resolve/fields.json   fields added, dropped and changed; enums' cases and unions' members added and missing;
                           a record that holds itself; a nil for a writer's default
