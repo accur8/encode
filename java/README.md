@@ -83,7 +83,10 @@ list, a default and aliases written by hand in this shape, and its test holds it
     nix develop .#java --command bash -c 'cd compare && sbt run'       # the Java library against the Scala library
 
 `../compare` reads the vectors, whole and damaged at random, with both libraries, and fails when one answers other bytes
-or another error than the other. A change to one of the two is made to both.
+or another error than the other: a change to what one of the two answers is made to both. Two things differ that it does
+not look at: Scala's `Reader.skip` calls itself for each value inside a value, so a message nested some tens of thousands
+deep ends in a `StackOverflowError`, which Java's does not; and a thread interrupted while it waits for the registry gets
+an `InterruptedException` in Scala and a `CancellationException` in Java.
 
 The build is sbt's, as the Scala library's is, and the version and the publishing are one file for both,
 `../scala/project/Publishing.scala`.

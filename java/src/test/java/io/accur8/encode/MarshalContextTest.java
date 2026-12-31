@@ -12,6 +12,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 /**
  * The marshal context (spec section 11): a schema registered on first use, once; a writer's schema resolved, and kept; a
@@ -231,6 +232,20 @@ class MarshalContextTest {
       assertThrows(CancellationException.class, wait::run);
       assertTrue(Thread.interrupted(), "the thread stays interrupted");
     }
+  }
+
+  @Test
+  @Timeout(value = 5, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)
+  void aRegistrationInterruptedIsAFailedOneWhichALaterWriteTriesAgain() {
+    var registry = new FakeRegistry();
+    registry.hold = new CountDownLatch(1);
+    var m = new MarshalContext(with(registry).withWaitForRegister(true).withRetryAfter(Duration.ZERO));
+    Thread.currentThread().interrupt();
+    assertThrows(CancellationException.class, () -> m.writing(writer));
+    assertTrue(Thread.interrupted());
+    registry.hold = new CountDownLatch(0);
+    m.writing(writer);
+    assertTrue(registry.kept.containsKey(writer.schema()));
   }
 
   @Test

@@ -108,21 +108,23 @@ public final class MarshalContext {
     }
     Resolver resolver = c.resolver().get();
     Thread.ofVirtual().start(() -> {
-      boolean failed = false;
+      boolean failed = true;
       try {
         within(c.timeout(), () -> {
           resolver.seen(List.copyOf(told));
           return null;
         });
+        failed = false;
       } catch (ResolverFailure e) {
-        failed = true;
-      }
-      seenLock.lock();
-      try {
-        reporting = false;
-        if (failed) seenHashes.addAll(told);
+        // told with the next report
       } finally {
-        seenLock.unlock();
+        seenLock.lock();
+        try {
+          reporting = false;
+          if (failed) seenHashes.addAll(told);
+        } finally {
+          seenLock.unlock();
+        }
       }
     });
   }
@@ -218,16 +220,19 @@ public final class MarshalContext {
     }
     Resolver resolver = c.resolver().orElseThrow();
     Runnable run = () -> {
-      String failure = null;
+      // finished however the call ends: a registration left open would hold every later write that waits
+      String failure = "the registration was interrupted";
       try {
         within(c.timeout(), () -> {
           resolver.register(List.of(codec.descriptorBytes()));
           return null;
         });
+        failure = null;
       } catch (ResolverFailure e) {
         failure = e.getMessage();
+      } finally {
+        mine.finish(failure);
       }
-      mine.finish(failure);
     };
     if (c.waitForRegister()) run.run();
     else Thread.ofVirtual().start(run);
