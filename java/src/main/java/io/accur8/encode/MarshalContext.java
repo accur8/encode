@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -14,7 +15,7 @@ import java.util.concurrent.locks.ReentrantLock;
 /**
  * What a process knows of schemas: its own, those it resolved and those callers sent, each compiled once, and which of
  * its own it has registered (spec/README.md, section 11). One per process, shared: MarshalContext.SHARED. Safe for use by
- * many threads.
+ * many threads. A thread interrupted while it waits for the resolver gets a CancellationException, and stays interrupted.
  */
 public final class MarshalContext {
 
@@ -22,7 +23,7 @@ public final class MarshalContext {
    * Bounds the schemas a process keeps from descriptors that callers send with their calls, which are untrusted input.
    * Past it a sent descriptor is compiled for the call and not kept.
    */
-  static final int MAX_SENT_SCHEMAS = 4096;
+  public static final int MAX_SENT_SCHEMAS = 4096;
 
   /** The process's MarshalContext, shared by everything in the process that reads or writes messages. */
   public static final MarshalContext SHARED = new MarshalContext();
@@ -202,8 +203,7 @@ public final class MarshalContext {
       try {
         r.done.await();
       } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        throw new EncodeException(codec.name() + ": the schema " + codec.schema() + " is not registered: the wait was interrupted");
+        throw interrupted();
       }
       if (r.failure != null) throw new EncodeException(codec.name() + ": the schema " + codec.schema() + " is not registered: " + r.failure);
     }
@@ -279,6 +279,15 @@ public final class MarshalContext {
     return new Decoded.Message<>(codec.decode(transcoded));
   }
 
+  /**
+   * The caller's thread was interrupted while it waited for the resolver: no answer about the schema or the message, so
+   * neither an EncodeException nor an UnknownSchemaException. The thread is left interrupted.
+   */
+  private static CancellationException interrupted() {
+    Thread.currentThread().interrupt();
+    return new CancellationException("interrupted while waiting for the schema registry");
+  }
+
   /** A resolver that threw, or did not answer in time. */
   private static final class ResolverFailure extends Exception {
     private static final long serialVersionUID = 1L;
@@ -308,8 +317,7 @@ public final class MarshalContext {
       ended = t.join(timeout);
     } catch (InterruptedException e) {
       t.interrupt();
-      Thread.currentThread().interrupt();
-      throw new ResolverFailure("the wait was interrupted");
+      throw interrupted();
     }
     if (!ended) {
       t.interrupt();

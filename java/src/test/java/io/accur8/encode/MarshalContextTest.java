@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.BooleanSupplier;
 import org.junit.jupiter.api.Test;
@@ -36,7 +37,7 @@ class MarshalContextTest {
   private final byte[] order = writer.compileDescriptor().encode(writer.compileDescriptor().decodeJson(utf8(ORDER)));
 
   /** A Resolver over a map, which counts its calls and can be made to fail or to hold. */
-  private static final class FakeRegistry implements Resolver {
+  private static class FakeRegistry implements Resolver {
     final Map<String, byte[]> kept = new HashMap<>();
     final List<List<String>> told = new ArrayList<>();
     volatile String failure;
@@ -212,6 +213,24 @@ class MarshalContextTest {
     var m = new MarshalContext(with(slow).withTimeout(Duration.ofMillis(50)));
     var e = assertThrows(UnknownSchemaException.class, () -> m.decodeFrom(reader, writer.schema(), order));
     assertTrue(e.getMessage().contains("did not answer within 50 ms"), e.getMessage());
+  }
+
+  @Test
+  void aReaderOrAWriterInterruptedWhileItWaitsIsNotToldTheSchemaIsUnknown() {
+    var held = new FakeRegistry() {
+      @Override
+      public Map<String, byte[]> resolve(List<String> hashes) throws Exception {
+        Thread.sleep(10_000);
+        return Map.of();
+      }
+    };
+    held.hold = new CountDownLatch(1);
+    var m = new MarshalContext(with(held).withWaitForRegister(true).withUnknown(UnknownSchema.PASS));
+    for (Runnable wait : List.<Runnable>of(() -> m.decodeFrom(reader, writer.schema(), order), () -> m.writing(writer))) {
+      Thread.currentThread().interrupt();
+      assertThrows(CancellationException.class, wait::run);
+      assertTrue(Thread.interrupted(), "the thread stays interrupted");
+    }
   }
 
   @Test

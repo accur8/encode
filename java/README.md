@@ -80,4 +80,10 @@ list, a default and aliases written by hand in this shape, and its test holds it
     nix develop .#java --command bash -c 'cd java && sbt test'
     nix develop .#java --command bash -c 'cd java && sbt test publishRelease'   # io.accur8 % encode % 0.1.0-<yyyyMMdd_HHmm>_<branch>
 
-The build is sbt's, as the Scala library's is, for the one way of naming a version and publishing to locus.
+    nix develop .#java --command bash -c 'cd compare && sbt run'       # the Java library against the Scala library
+
+`../compare` reads the vectors, whole and damaged at random, with both libraries, and fails when one answers other bytes
+or another error than the other. A change to one of the two is made to both.
+
+The build is sbt's, as the Scala library's is, and the version and the publishing are one file for both,
+`../scala/project/Publishing.scala`.

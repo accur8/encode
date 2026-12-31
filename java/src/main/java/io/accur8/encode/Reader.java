@@ -212,21 +212,24 @@ public final class Reader {
     if (n != fields) throw new EncodeException(name + ": the record on the wire has " + n + " fields and " + name + " has " + fields);
   }
 
-  /** Reads past one value of any type the msgpack form has. */
+  /**
+   * Reads past one value of any type the msgpack form has. The values still to be read past are a count and not calls
+   * inside calls, so a value nested deep does not use the thread's stack.
+   */
   public void skip() {
-    if (i >= b.length) throw not("a value");
-    int c = b[i] & 0xff;
-    if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i++;
-    else if (c >= 0xcc && c <= 0xd3) integer();
-    else if (opensStr(c)) str();
-    else if (isBin()) {
-      int n = binLen();
-      i += n;
-    } else if (opensArray(c)) {
-      for (int n = arrayLen(); n > 0; n--) skip();
-    } else if (opensMap(c)) {
-      for (long n = 2L * mapLen(); n > 0; n--) skip();
-    } else throw not("a value");
+    for (long left = 1; left > 0; left--) {
+      if (i >= b.length) throw not("a value");
+      int c = b[i] & 0xff;
+      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i++;
+      else if (c >= 0xcc && c <= 0xd3) integer();
+      else if (opensStr(c)) str();
+      else if (isBin()) {
+        int n = binLen();
+        i += n;
+      } else if (opensArray(c)) left += arrayLen();
+      else if (opensMap(c)) left += 2L * mapLen();
+      else throw not("a value");
+    }
   }
 
   /** An error when bytes follow the message. */

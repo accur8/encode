@@ -18,7 +18,8 @@ resolve/ holds the vectors of transcoding (spec/README.md, section 10). A group 
 reader's: `messages`, each a value the writer writes (`writer`, in JSON, or `writerMsgpack`, in hex) and what the
 reader reads once the message is transcoded (`reader`, in JSON); `refused`, the error that refuses the pair; and
 `refusedMessages`, each a value whose transcoding is refused, and where the error says the problem is. Every
-library runs them: Go in transcode_test.go, Scala in TranscoderTest.scala, Java in TranscoderTest.java, TypeScript in test/transcode.test.ts.
+library runs them: Go in transcode_test.go, Scala in TranscoderTest.scala, Java in TranscoderTest.java, TypeScript
+in test/transcode.test.ts.
 
     resolve/fields.json   fields added, dropped and changed; enums' cases and unions' members added and missing;
                           a record that holds itself; a nil for a writer's default

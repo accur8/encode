@@ -81,6 +81,17 @@ class MsgpackTest {
   }
 
   @Test
+  void aValueNestedDeepIsReadPastWithoutTheThreadsStack() {
+    byte[] deep = new byte[1_000_000];
+    Arrays.fill(deep, (byte) 0x91);
+    refused("a million arrays opened", "an array of 1 values at byte 1000000, and the message has 0 bytes left", () -> new Reader(deep).skip());
+    deep[deep.length - 1] = 1;
+    var r = new Reader(deep);
+    r.skip();
+    r.done();
+  }
+
+  @Test
   void anIndexAndAValue() {
     var r = reader("9203c3");
     assertTrue(r.isArray());

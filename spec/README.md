@@ -48,11 +48,11 @@ An `Int` in TypeScript. A number of JavaScript holds an integer exactly only bel
 number and refuses an `Int` of 2^53 or more either side of zero, in both forms, with an error at the place;
 `bigInt()` answers every `Int`. Its Schema holds every `Int` as a bigint. A codec generated in TypeScript from a
 model holds an `Int` as a number, so it refuses a message with such an `Int`, which the Go, the Scala and the Java
-codecs read. The refusal is never a rounding: no `Int` is read as a different number. A field whose values reach 2^53 (a
-time in nanoseconds, a 64-bit hash or id) is to carry a mark in the model, and a generated TypeScript codec is to
-hold a marked field as a bigint. The mark changes neither the canonical text nor the schema hash: the field is an
-`Int` in every form and every language. No mark is built: the first field that needs one builds it (section 7,
-point 5).
+codecs read. The refusal is never a rounding: no `Int` is read as a different number. A field whose values reach
+2^53 (a time in nanoseconds, a 64-bit hash or id) is to carry a mark in the model, and a generated TypeScript codec
+is to hold a marked field as a bigint. The mark changes neither the canonical text nor the schema hash: the field
+is an `Int` in every form and every language. No mark is built: the first field that needs one builds it (section
+7, point 5).
 
 ## 2. The canonical text and the schema hash
 
@@ -436,8 +436,8 @@ most *seen every* for any running program.
 | seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 
-**Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala and
-Java block their thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
+**Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala and Java
+block their thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
 
 | | Go | Scala | Java | TypeScript |
 |---|---|---|---|---|

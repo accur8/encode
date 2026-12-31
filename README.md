@@ -24,6 +24,7 @@ message straight from the bytes into the message's type.
     scala/      the Scala library, the package a8.encode: the same readers and writers, and Schema; sbt, Scala 3
     java/       the Java library, the package io.accur8.encode: the same, for Java 25 and later, with no dependency; its
                 README.md has what differs from the Scala library
+    compare/    holds the Java library to the Scala library, over the vectors damaged at random
     ts/         the TypeScript library, @accur8/encode: the same, for a browser and for Node, with no dependency
 
 ## Working here
