@@ -80,10 +80,10 @@ class SchemaLimitsTest {
     assertTrue(used < 300_000, "refusing 15 types at 2 KB allocated " + used + " bytes");
   }
 
-  /** The test above shows that a refusal costs what the limit is, so any number of types may be tried. */
+  /** 15 types at the most, whose text is 426 KB: a library that lost the limit fails, and takes no more than that. */
   @Test
-  void anyNumberOfTypesIsRefusedAtTheDefault() {
-    for (int n : new int[] {15, 32, 60}) refused(n + " types", textRefusal("T" + (n - 1), 65536), () -> Schema.compile(doubling(n)));
+  void aTextPastTheLimitIsRefusedAtTheDefault() {
+    for (int n : new int[] {13, 15}) refused(n + " types", textRefusal("T" + (n - 1), 65536), () -> Schema.compile(doubling(n)));
   }
 
   // --- the vectors ---

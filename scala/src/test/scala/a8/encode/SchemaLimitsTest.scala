@@ -52,9 +52,9 @@ class SchemaLimitsTest extends munit.FunSuite {
     assert(used < 300_000, s"refusing 15 types at 2 KB allocated $used bytes")
   }
 
-  // The test above shows that a refusal costs what the limit is, so any number of types may be tried.
-  test("any number of types is refused at the default") {
-    for (n <- Seq(15, 32, 60)) refused(s"$n types", textRefusal(s"T${n - 1}", 65536))(Schema.compile(doubling(n)))
+  // 15 types at the most, whose text is 426 KB: a library that lost the limit fails, and takes no more than that.
+  test("a text past the limit is refused at the default") {
+    for (n <- Seq(13, 15)) refused(s"$n types", textRefusal(s"T${n - 1}", 65536))(Schema.compile(doubling(n)))
   }
 
   // --- the vectors ---

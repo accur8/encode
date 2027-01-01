@@ -25,9 +25,9 @@
     "hash": "98d6bc326ca9cb8e7f66482fc8f8ccd577e721c992c93ca7176547f81376e479"
   },
   {
-    "about": "32 types, whose text would be 56 GB",
-    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Int\"}]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 31}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T31\"}}"}],
-    "refused": "T31: the canonical text is longer than the limit of 65536 bytes"
+    "about": "15 types, a text of 425,971 bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Int\"}]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 14}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T14\"}}"}],
+    "refused": "T14: the canonical text is longer than the limit of 65536 bytes"
   },
   {
     "about": "64 records, each holding the next: as many types open at once as may be",
@@ -115,9 +115,9 @@
     "hash": "099b44fa3beec7d1a39648465371bfe50737dc8b1bb9c8b94934be8ab471bc77"
   },
   {
-    "about": "60 such fields",
-    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"f0\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}"}, {"text": ",{\"name\":\"f{i+1}\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}", "times": 59}, {"text": "]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
-    "refused": "R.f10: the schema's defaults are longer than the limit of 65536, each record in them filled"
+    "about": "14 such fields, 262,128 all told",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"f0\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}"}, {"text": ",{\"name\":\"f{i+1}\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}", "times": 13}, {"text": "]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.f12: the schema's defaults are longer than the limit of 65536, each record in them filled"
   },
   {
     "about": "a default of 50 records, each in the one before, the innermost filled with a default of 50",

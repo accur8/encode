@@ -58,7 +58,8 @@ SchemaLimitsTest, TypeScript in test/schema_limits.test.ts.
                               goes, and in `messages` the writer's defaults in the place of nils
 
 A limit is there so that a small descriptor is refused early. A new vector past a limit is first tried small, with the
-limit set low: one that is not refused can take all the memory of the machine that runs the tests.
+limit set low: one that is not refused can take all the memory of the machine that runs the tests. So a vector whose cost
+doubles with each type is no longer than it takes to pass the limit, 15 types, and never one that only the limit keeps small.
 
 ENCODE_PRINT_VECTORS=1 prints what the library makes of each vector in place of holding the library to the file:
 the way to see the bytes of a new vector, which are then checked by hand against the spec before the vector is

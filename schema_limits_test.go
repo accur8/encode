@@ -182,10 +182,10 @@ func TestSchemaTextLimit(t *testing.T) {
 	wantError(t, "15 types", err, fmt.Sprintf(textRefusal, "T14", 2048))
 }
 
-// TestSchemaTextDefault: TestSchemaTextLimit shows that a refusal costs what the limit is, so any number of types may be
-// tried.
+// TestSchemaTextDefault: 15 types at the most, whose text is 426 KB, so that a library that lost the limit fails the test
+// and does not take the memory of the machine that runs it.
 func TestSchemaTextDefault(t *testing.T) {
-	for _, n := range []int{15, 32, 60} {
+	for _, n := range []int{13, 15} {
 		var err error
 		if used := allocated(func() { _, err = Compile(doubling(n)) }); used > 1_000_000 {
 			t.Errorf("refusing %d types allocated %d bytes", n, used)
@@ -355,8 +355,8 @@ func TestDefaultsLimit(t *testing.T) {
 	}
 	_, err := compile(filled(8), size-1)
 	wantError(t, "one past the limit", err, "R.f07: "+fmt.Sprintf(defaultsRefusal, size-1))
-	_, err = Compile(filled(60))
-	wantError(t, "60 fields", err, "R.f10: "+fmt.Sprintf(defaultsRefusal, DefaultMaxSchemaText))
+	_, err = Compile(filled(14)) // 262,128 in all, which a library that lost the limit can hold
+	wantError(t, "14 fields", err, "R.f12: "+fmt.Sprintf(defaultsRefusal, DefaultMaxSchemaText))
 
 	// A list of empty records, each as wide as the record is.
 	wide := func(records, width int) *Descriptor {
