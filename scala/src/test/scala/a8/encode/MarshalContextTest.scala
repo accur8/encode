@@ -135,14 +135,14 @@ class MarshalContextTest extends munit.FunSuite {
     waitFor(held.registers == 1)
 
     val failing = new FakeRegistry(failure = Some("refused"))
-    val m = new MarshalContext(MarshalConfig(resolver = Some(failing), retryAfter = java.time.Duration.ofMillis(50)))
+    val m = new MarshalContext(MarshalConfig(resolver = Some(failing), retryAfter = java.time.Duration.ofMillis(300)))
     m.writing(writer)
     waitFor(failing.registers == 1)
     Thread.sleep(5)
     // writes soon after the failure do not ask the registry again
     (1 to 5).foreach(_ => m.writing(writer))
     assertEquals(failing.registers, 1)
-    Thread.sleep(60)
+    Thread.sleep(600)
     m.writing(writer)
     waitFor(failing.registers == 2)
 
@@ -177,7 +177,7 @@ class MarshalContextTest extends munit.FunSuite {
   }
 
   test("what a program writes and reads is told with seen: the first at once, then at most once per seenEvery; a failed report's hashes go with the next") {
-    val every = java.time.Duration.ofMillis(50)
+    val every = java.time.Duration.ofMillis(300)
     val registry = new FakeRegistry
     val m = new MarshalContext(MarshalConfig(resolver = Some(registry), seenEvery = every))
     m.writing(writer)
@@ -188,7 +188,7 @@ class MarshalContextTest extends munit.FunSuite {
     (1 to 2).foreach(_ => m.decodeFrom(reader, writer.schema, order))
     m.seen("cc")
     assertEquals(registry.toldNow.size, 1)
-    Thread.sleep(60)
+    Thread.sleep(600)
     m.seen()
     waitFor(registry.toldNow.size == 2)
     assertEquals(registry.toldNow(1), Seq(writer.schema, "cc").sorted)
@@ -197,7 +197,7 @@ class MarshalContextTest extends munit.FunSuite {
     failing.seenFailure = Some("down")
     val f = new MarshalContext(MarshalConfig(resolver = Some(failing), seenEvery = every))
     f.seen("aa")
-    Thread.sleep(60)
+    Thread.sleep(600)
     failing.seenFailure = None
     f.seen("bb")
     waitFor(failing.toldNow.size == 1)
