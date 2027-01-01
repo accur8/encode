@@ -309,7 +309,7 @@ export class JsonReader {
   /** An Int: a number with no fraction that 64 bits hold, from the number's digits. */
   bigInt(): bigint {
     const text = this.number();
-    if (/^[+-]?[0-9]+$/.test(text)) {
+    if (/^-?(0|[1-9][0-9]*)$/.test(text)) {
       const v = BigInt(text);
       if (v <= INT64_MAX && v >= INT64_MIN) return v;
     }

@@ -139,6 +139,10 @@ class JsonTest extends munit.FunSuite {
     for ((text, want) <- Seq(
         "1.5" -> "the number 1.5 at byte 0 is not an Int",
         "1e3" -> "the number 1e3 at byte 0 is not an Int",
+        "007" -> "the number 007 at byte 0 is not an Int",
+        "-07" -> "the number -07 at byte 0 is not an Int",
+        "00" -> "the number 00 at byte 0 is not an Int",
+        "+5" -> "the number +5 at byte 0 is not an Int",
         "9223372036854775808" -> "the number 9223372036854775808 at byte 0 is not an Int",
         "\"1\"" -> "expected a number and found a string at byte 0",
         "" -> "expected a number and found the end of the text at byte 0"))

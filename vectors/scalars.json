@@ -45,6 +45,29 @@
     ]
   },
   {
+    "about": "an Int: no leading zero and no plus sign, as in any JSON number",
+    "descriptor": {"types": [], "root": "Int"},
+    "text": "int",
+    "hash": "6da88c34ba124c41f977db66a4fc5c1a951708d285c81bb0d47c3206f4c27ca8",
+    "values": [
+      {"json": 0, "msgpack": "00", "reads": [-0]},
+      {"json": 7, "msgpack": "07"},
+      {"json": -7, "msgpack": "f9"}
+    ],
+    "refused": [
+      {"text": "007", "at": "the number 007 at byte 0 is not an Int"},
+      {"text": "-07", "at": "the number -07 at byte 0 is not an Int"},
+      {"text": "00", "at": "the number 00 at byte 0 is not an Int"},
+      {"text": "-00", "at": "the number -00 at byte 0 is not an Int"},
+      {"text": "+5", "at": "the number +5 at byte 0 is not an Int"},
+      {"text": " 00000000000000000000007", "at": "the number 00000000000000000000007 at byte 1 is not an Int"},
+      {"text": "-", "at": "the number - at byte 0 is not an Int"},
+      {"text": "1-2", "at": "the number 1-2 at byte 0 is not an Int"},
+      {"json": 1.0, "at": "the number 1.0 at byte 0 is not an Int"},
+      {"json": 1e3, "at": "the number 1e3 at byte 0 is not an Int"}
+    ]
+  },
+  {
     "about": "a Num past 64 bits, and with a scale below zero",
     "descriptor": {"types": [], "root": "Num"},
     "text": "num",

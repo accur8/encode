@@ -263,7 +263,7 @@ func (r *JSONReader) Int() (int64, error) {
 		return 0, err
 	}
 	i, err := strconv.ParseInt(string(text), 10, 64)
-	if err != nil {
+	if err != nil || !IsNum(text) { // ParseInt takes 007 and +5, which JSON does not
 		return 0, fmt.Errorf("the number %s at byte %d is not an Int", text, r.i-len(text))
 	}
 	return i, nil

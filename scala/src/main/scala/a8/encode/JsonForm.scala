@@ -203,8 +203,10 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
       return if (negative) -v else v
     }
     val text = number()
+    def notAnInt = new EncodeException(s"the number $text at byte ${i - text.length} is not an Int")
+    if (!Prims.isNum(text)) throw notAnInt // parseLong takes 007 and +5, which JSON does not
     try java.lang.Long.parseLong(text)
-    catch { case _: NumberFormatException => throw new EncodeException(s"the number $text at byte ${i - text.length} is not an Int") }
+    catch { case _: NumberFormatException => throw notAnInt }
   }
 
   /** Reads a string and answers what the string holds. */

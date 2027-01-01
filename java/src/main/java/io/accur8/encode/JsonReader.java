@@ -130,10 +130,11 @@ public final class JsonReader {
     }
     String text = number();
     try {
-      return Long.parseLong(text);
+      if (Prims.isNum(text)) return Long.parseLong(text); // parseLong alone takes 007 and +5, which JSON does not
     } catch (NumberFormatException e) {
-      throw new EncodeException("the number " + text + " at byte " + (i - text.length()) + " is not an Int");
+      // a fraction, an exponent, or past what 64 bits hold
     }
+    throw new EncodeException("the number " + text + " at byte " + (i - text.length()) + " is not an Int");
   }
 
   // whether a backslash is in the string closingQuote went over last

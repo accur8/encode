@@ -23,7 +23,9 @@ class VectorsTest extends munit.FunSuite {
         Declared("Held", Shape.Record(Vector(
           Field("json", Type.Json), Field("msgpack", Type.Str), Field("reads", Type.List(Type.Json), Some(Json("[]")))))),
         Declared("Refused", Shape.Record(Vector(
-          Field("json", Type.Json, Some(Json("null"))), Field("msgpack", nullable(Type.Str)), Field("at", Type.Str)))))))
+          Field("json", Type.Json, Some(Json("null"))), Field("msgpack", nullable(Type.Str)), Field("at", Type.Str),
+          // text: a text for the JSON reader that is not JSON, in place of json
+          Field("text", nullable(Type.Str))))))))
   }
 
   /** JSON text with no space outside a string. */
@@ -88,6 +90,7 @@ class VectorsTest extends munit.FunSuite {
             val error =
               try {
                 if (refused(1) != null) s.decode(unhex(refused(1).asInstanceOf[String]))
+                else if (refused(3) != null) s.decodeJson(refused(3).asInstanceOf[String].getBytes(UTF_8))
                 else s.decodeJson(refused(0).asInstanceOf[Json].text.getBytes(UTF_8))
                 fail(s"refused $i was read; want an error at \"$at\"")
               } catch { case e: EncodeException => e.getMessage }
