@@ -25,7 +25,11 @@ class TranscoderTest {
           new Declared("Group", new RecordShape(
               new Field("about", Type.STR), new Field("writer", Type.JSON), new Field("reader", Type.JSON),
               new Field("refused", Type.STR, "\"\""), new Field("messages", new Type.List(new Type.Named("Message")), "[]"),
-              new Field("refusedMessages", new Type.List(new Type.Named("RefusedMessage")), "[]"))),
+              new Field("refusedMessages", new Type.List(new Type.Named("RefusedMessage")), "[]"),
+              new Field("deep", new Type.List(new Type.Named("Deep")), "[]"))),
+          new Declared("Deep", new RecordShape(
+              new Field("about", Type.STR), new Field("msgpack", PARTS), new Field("reader", PARTS), new Field("refused", Type.nullable(Type.STR)))),
+          PART, PARTS_LIST,
           new Declared("Message", new RecordShape(
               new Field("writer", Type.JSON, "null"), new Field("writerMsgpack", Type.STR, "\"\""), new Field("reader", Type.JSON))),
           new Declared("RefusedMessage", new RecordShape(new Field("writer", Type.JSON), new Field("at", Type.STR)))),
@@ -67,6 +71,17 @@ class TranscoderTest {
       byte[] packed = writer.encode(writer.decodeJson(utf8(jsonText(m.get(0)))));
       String error = assertThrows(EncodeException.class, () -> t.transcode(packed)).getMessage();
       assertTrue(error.startsWith((String) m.get(1)), error + "; want an error at " + m.get(1));
+    }
+    for (var d : records(group.get(6))) {
+      String about = (String) d.get(0);
+      byte[] packed = unhex(repeated(d.get(1)));
+      if (d.get(3) instanceof String refused) {
+        refusedEnding(about, refused, () -> t.transcode(packed));
+        continue;
+      }
+      byte[] out = t.transcode(packed);
+      assertTrue(repeated(d.get(2)).equals(hex(out)), about + ": rewritten otherwise");
+      reader.decode(out);
     }
   }
 

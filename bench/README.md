@@ -132,3 +132,22 @@ is not used, so the three benchmarks measure one proto.
 
 The table before protobuf-es was added (the same day, the same machine) had each codec 2 to 7% faster than
 this one: the difference between two runs, not a change in the codecs.
+
+## The count of how deep a message nests
+
+Since 2026-12-31 a reader of msgpack counts the arrays and maps that are open, to refuse a message nested past the max
+depth (spec section 3). What the count costs a read, before and after on one machine (Apple silicon, Go 1.26.11, JDK
+21, Node 24.22.3), in ns:
+
+| Read | Go | Scala | TypeScript |
+|---|---|---|---|
+| encode-msgpack | 282 to 300 (6%) | 189 to 212 (12%) | 534 to 561 (5%) |
+| schema-msgpack | 772 to 785 (2%) | 336 to 365 (9%) | 1362 to 1170 |
+| encode-json | 1305 to 1298 | 792 to 775 | 1770 to 1837 (4%) |
+| schema-json | 2059 to 2050 | 1429 to 1452 (2%) in one run, 1424 to 1620 (14%) in another | 3929 to 3720 |
+
+The Go and the TypeScript numbers are the least of several runs, and the Scala ones JMH's averages. TypeScript's Schema
+is faster for another change made with the count: its functions no longer make a closure at each level. In Scala about
+half the cost is the count taken down at each value and a quarter the work at each opening. A reader that kept the
+place and the count in one 64-bit number took the 12% to 10%, and was not kept: every move of the place would be
+written in that form. The Java library has no benchmark.

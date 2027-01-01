@@ -16,7 +16,16 @@ interface Group {
   refused?: string;
   messages?: { writer?: unknown; writerMsgpack?: string; reader: unknown }[];
   refusedMessages?: { writer: unknown; at: string }[];
+  deep?: { about: string; msgpack: Part[]; reader?: Part[]; refused?: string }[];
 }
+
+interface Part {
+  text: string;
+  times?: number;
+}
+
+/** A long input by a rule (vectors/README.md). */
+const repeated = (parts: Part[]): string => parts.map((p) => p.text.repeat(p.times ?? 1)).join("");
 
 // dist/test/transcode.test.js is three folders below the repo
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "vectors", "resolve");
@@ -52,6 +61,17 @@ for (const file of files) {
         const packed = writer.encode(writer.decodeJson(JSON.stringify(m.writer)));
         assert.throws(() => t.transcode(packed), (e: unknown) => e instanceof EncodeError && e.message.startsWith(m.at), `refused message ${i}`);
       });
+      for (const d of g.deep ?? []) {
+        const packed = unhex(repeated(d.msgpack));
+        if (d.refused !== undefined) {
+          const want = d.refused;
+          assert.throws(() => t.transcode(packed), (e: unknown) => e instanceof EncodeError && e.message.endsWith(want), `${d.about}; want "${want}"`);
+          continue;
+        }
+        const out = t.transcode(packed);
+        assert.ok(Array.from(out, (x) => x.toString(16).padStart(2, "0")).join("") === repeated(d.reader!), `${d.about}: rewritten otherwise`);
+        reader.decode(out);
+      }
     });
   }
 }

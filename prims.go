@@ -456,6 +456,9 @@ func twosComplement(c *big.Int) []byte {
 func (r *Reader) Num() (Num, error) {
 	at := r.i
 	count, err := r.ArrayLen()
+	if _, deep := err.(*depthError); deep {
+		return Num{}, err
+	}
 	if err != nil {
 		return Num{}, r.not("a Num: an array of the coefficient and the scale")
 	}
@@ -488,6 +491,7 @@ func (r *Reader) coefficientScale(at int, what string) (Num, error) {
 		if raw[0] >= 0x80 {
 			large.Sub(large, new(big.Int).Lsh(big.NewInt(1), uint(n)*8))
 		}
+		r.left--
 	} else if small, err = r.Int(); err != nil {
 		return Num{}, err
 	}
@@ -593,6 +597,9 @@ func AppendMoney(b []byte, m Money) []byte {
 func (r *Reader) Money() (Money, error) {
 	at := r.i
 	count, err := r.ArrayLen()
+	if _, deep := err.(*depthError); deep {
+		return Money{}, err
+	}
 	if err != nil {
 		return Money{}, r.not("a Money: an array of the coefficient, the scale and the currency")
 	}
@@ -804,7 +811,7 @@ func AppendJSONJson(b []byte, j Json) []byte {
 func (r *JSONReader) Json() (Json, error) {
 	r.space()
 	start := r.i
-	if err := r.Skip(); err != nil {
+	if err := r.skip(math.MaxInt); err != nil { // the inside of a Json is not the message's nesting
 		return nil, err
 	}
 	return append(Json(nil), r.b[start:r.i]...), nil

@@ -108,12 +108,89 @@ func AppendMapLen(b []byte, n int) []byte {
 }
 
 // Reader reads the values of one message in the order the message's schema has them.
+//
+// The reader counts the arrays and maps that are open, by the values each has left, and refuses one that opens past
+// the limit (MarshalConfig.MaxDepth): the code that calls a Reader calls itself for each level of a type that holds
+// itself.
 type Reader struct {
 	b []byte
 	i int
+	// left is the values not read yet of the innermost container of outer and more. A value read takes one from left and
+	// does nothing else, so left goes below zero when the container has ended and values after it have been read: each
+	// of those is the container's around it. open puts that right, before the next container opens.
+	left int
+	// depth is how many containers are open, and limit how many may be. base is those of depth that were open around
+	// this reader when it was made (inner), which it does not close.
+	depth, base, limit int
+	// outer and more hold left of each container around the innermost, the outermost first: more, those past outer.
+	outer [8]int
+	more  []int
+	// room is what the writer's defaults may still add to the message a transcoder rewrites; nil for any other reader.
+	room *defaultsRoom
 }
 
-func NewReader(b []byte) *Reader { return &Reader{b: b} }
+// NewReader is a Reader held to the shared context's MaxDepth.
+func NewReader(b []byte) *Reader { return newReader(b, shared.depth()) }
+
+func newReader(b []byte, limit int) *Reader { return &Reader{b: b, limit: limit} }
+
+// inner is a Reader of b from i on, of a value that has depth containers open around it. They count toward the limit,
+// and the Reader does not close them.
+func (r *Reader) inner(b []byte, i int, depth int) *Reader {
+	return &Reader{b: b, i: i, depth: depth, base: depth, limit: r.limit, room: r.room}
+}
+
+// open closes each container that has ended, and counts one of n values whose opening has been read. It says whether
+// the limit lets that one open.
+func (r *Reader) open(n int) bool {
+	left, depth := r.left, r.depth
+	for left <= 0 && depth > r.base {
+		depth--
+		left += *r.around(depth)
+	}
+	if depth >= r.limit {
+		r.left, r.depth = left, depth
+		return false
+	}
+	left-- // the container is a value of the one around it, which stays open however few that one has left
+	if n > 0 {
+		*r.around(depth) = left
+		depth++
+		left = n
+	}
+	r.left, r.depth = left, depth
+	return true
+}
+
+// around is where left is held of the container around the one that is depth containers in.
+func (r *Reader) around(depth int) *int {
+	if at := uint(depth - r.base); at < uint(len(r.outer)) {
+		return &r.outer[at]
+	}
+	return r.far(depth)
+}
+
+// far is around past outer, which is the rare message: apart, so that around is inlined.
+func (r *Reader) far(depth int) *int {
+	at := depth - r.base - len(r.outer)
+	if at == len(r.more) {
+		r.more = append(r.more, 0)
+	}
+	return &r.more[at]
+}
+
+// tooDeep refuses the container whose opening is at byte at, and leaves the reader there.
+func (r *Reader) tooDeep(at int) error {
+	r.i = at
+	return &depthError{r.limit, at}
+}
+
+// depthError is the error of an array, a map or an object that opens past the limit, in both forms.
+type depthError struct{ limit, at int }
+
+func (e *depthError) Error() string {
+	return fmt.Sprintf("the message nests deeper than the limit of %d levels at byte %d", e.limit, e.at)
+}
 
 // kindName is what the next value on the wire is, for an error to say.
 func (r *Reader) kindName() string {
@@ -173,6 +250,7 @@ func (r *Reader) length(size int, wanted string) (int, error) {
 func (r *Reader) Nil() bool {
 	if r.i < len(r.b) && r.b[r.i] == 0xc0 {
 		r.i++
+		r.left--
 		return true
 	}
 	return false
@@ -183,9 +261,11 @@ func (r *Reader) Bool() (bool, error) {
 		switch r.b[r.i] {
 		case 0xc2:
 			r.i++
+			r.left--
 			return false, nil
 		case 0xc3:
 			r.i++
+			r.left--
 			return true, nil
 		}
 	}
@@ -201,9 +281,11 @@ func (r *Reader) Int() (int64, error) {
 	switch {
 	case c < 0x80:
 		r.i++
+		r.left--
 		return int64(c), nil
 	case c >= 0xe0:
 		r.i++
+		r.left--
 		return int64(int8(c)), nil
 	case c >= 0xcc && c <= 0xd3:
 		size := 1 << ((c - 0xcc) & 3)
@@ -220,9 +302,11 @@ func (r *Reader) Int() (int64, error) {
 				return 0, fmt.Errorf("the integer %d at byte %d is past the largest Int", u, r.i)
 			}
 			r.i += 1 + size
+			r.left--
 			return int64(u), nil
 		}
 		r.i += 1 + size
+		r.left--
 		switch size {
 		case 1:
 			return int64(int8(u)), nil
@@ -259,6 +343,7 @@ func (r *Reader) Str() (string, error) {
 	if !ok {
 		return "", fmt.Errorf("the message ends inside a string of %d bytes at byte %d", n, r.i)
 	}
+	r.left--
 	return string(raw), nil
 }
 
@@ -275,6 +360,7 @@ func (r *Reader) Bytes() ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("the message ends inside %d bytes at byte %d", n, r.i)
 	}
+	r.left--
 	return append(make([]byte, 0, n), raw...), nil
 }
 
@@ -284,7 +370,8 @@ func (r *Reader) ArrayLen() (int, error) {
 	if r.i >= len(r.b) {
 		return 0, r.not("an array")
 	}
-	c := r.b[r.i]
+	at := r.i
+	c := r.b[at]
 	var n int
 	var err error
 	switch {
@@ -304,6 +391,9 @@ func (r *Reader) ArrayLen() (int, error) {
 	if n > len(r.b)-r.i {
 		return 0, fmt.Errorf("an array of %d values at byte %d, and the message has %d bytes left", n, r.i, len(r.b)-r.i)
 	}
+	if !r.open(n) {
+		return 0, r.tooDeep(at)
+	}
 	return n, nil
 }
 
@@ -322,6 +412,7 @@ func (r *Reader) MapLen() (int, error) {
 	if r.i >= len(r.b) {
 		return 0, r.not("a map")
 	}
+	at := r.i
 	c := r.b[r.i]
 	var n int
 	var err error
@@ -341,6 +432,9 @@ func (r *Reader) MapLen() (int, error) {
 	}
 	if n > (len(r.b)-r.i)/2 {
 		return 0, fmt.Errorf("a map of %d entries at byte %d, and the message has %d bytes left", n, r.i, len(r.b)-r.i)
+	}
+	if !r.open(2 * n) {
+		return 0, r.tooDeep(at)
 	}
 	return n, nil
 }

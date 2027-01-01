@@ -55,7 +55,11 @@ type MemberValue struct {
 
 // DecodeJSON reads one value from JSON text. unknown: what the reader does with a name a record does not have.
 func (s *Schema) DecodeJSON(text []byte, unknown UnknownFields) (Value, error) {
-	r := NewJSONReader(text)
+	return s.decodeJSON(text, unknown, shared.depth())
+}
+
+func (s *Schema) decodeJSON(text []byte, unknown UnknownFields, limit int) (Value, error) {
+	r := newJSONReader(text, limit)
 	r.PassUnknown = bool(unknown)
 	v, err := s.root.readJSON(r)
 	if err != nil {
@@ -68,8 +72,10 @@ func (s *Schema) DecodeJSON(text []byte, unknown UnknownFields) (Value, error) {
 func (s *Schema) EncodeJSON(v Value) ([]byte, error) { return s.root.appendJSON(nil, v) }
 
 // Decode reads one value from the msgpack form.
-func (s *Schema) Decode(b []byte) (Value, error) {
-	r := NewReader(b)
+func (s *Schema) Decode(b []byte) (Value, error) { return s.decode(b, shared.depth()) }
+
+func (s *Schema) decode(b []byte, limit int) (Value, error) {
+	r := newReader(b, limit)
 	v, err := s.root.read(r)
 	if err != nil {
 		return nil, err
@@ -241,6 +247,10 @@ func (n *node) readJSONRecord(r *JSONReader, caseFields bool) (*Record, error) {
 	if err := r.ObjectOpen(); err != nil {
 		return nil, At(err, n.name)
 	}
+	level := r.depth
+	if r.room != nil && !r.room.takes(len(n.fields), level) {
+		return nil, errDefaults
+	}
 	values := make([]Value, len(n.fields))
 	seen := make([]bool, len(n.fields))
 	first := true
@@ -281,6 +291,9 @@ func (n *node) readJSONRecord(r *JSONReader, caseFields bool) (*Record, error) {
 		f := &n.fields[i]
 		switch {
 		case f.hasDefault:
+			if r.room != nil && !r.room.takes(f.defSize, level+f.defDepth) {
+				return nil, errDefaults
+			}
 			values[i] = f.def
 		case f.tpe.kind == nNullable || (f.tpe.kind == nUnion && f.tpe.nullable):
 		default:

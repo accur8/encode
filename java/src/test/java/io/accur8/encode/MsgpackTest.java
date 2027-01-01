@@ -81,12 +81,14 @@ class MsgpackTest {
   }
 
   @Test
-  void aValueNestedDeepIsReadPastWithoutTheThreadsStack() {
+  void aValueNestedDeepIsReadPastNoDeeperThanTheLimit() {
     byte[] deep = new byte[1_000_000];
     Arrays.fill(deep, (byte) 0x91);
-    refused("a million arrays opened", "an array of 1 values at byte 1000000, and the message has 0 bytes left", () -> new Reader(deep).skip());
-    deep[deep.length - 1] = 1;
-    var r = new Reader(deep);
+    refused("a million arrays opened", "the message nests deeper than the limit of 256 levels at byte 256", () -> new Reader(deep).skip());
+    refused("arrays cut short", "an array of 1 values at byte 200, and the message has 0 bytes left", () -> new Reader(Arrays.copyOf(deep, 200)).skip());
+    byte[] held = Arrays.copyOf(deep, 257);
+    held[256] = 1;
+    var r = new Reader(held);
     r.skip();
     r.done();
   }

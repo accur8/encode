@@ -28,6 +28,8 @@ import java.time.LocalTime;
  */
 public final class Writer {
   final Buf buf;
+  /** What the writer's defaults may still add to the message a Transcoder writes; null for any other Writer. */
+  DefaultsRoom room;
 
   public Writer() {
     this(new Buf());

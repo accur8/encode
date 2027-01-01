@@ -11,6 +11,7 @@ lazy val encode = (project in file("."))
     autoScalaLibrary := false,
     Compile / compile / javacOptions ++= Seq("--release", "25", "-Xlint:all", "-Werror"),
     Test / compile / javacOptions ++= Seq("--release", "25", "-Xlint:all"),
+    Test / parallelExecution := false, // DepthTest sets the shared context's maxDepth, which every reader takes
     Compile / doc / javacOptions ++= Seq("-Xdoclint:none", "-quiet"),
     Compile / packageBin / packageOptions += Package.ManifestAttributes("Automatic-Module-Name" -> "io.accur8.encode"),
     libraryDependencies += "com.github.sbt.junit" % "jupiter-interface" % JupiterKeys.jupiterVersion.value % Test,

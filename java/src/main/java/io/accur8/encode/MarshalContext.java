@@ -9,6 +9,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -24,6 +25,9 @@ public final class MarshalContext {
    * Past it a sent descriptor is compiled for the call and not kept.
    */
   public static final int MAX_SENT_SCHEMAS = 4096;
+
+  /** Bounds them by their size too (Schema.size), and the transcoders by theirs: 4,096 of the largest would be gigabytes. */
+  static final long MAX_SENT_BYTES = 8 << 20;
 
   /** The process's MarshalContext, shared by everything in the process that reads or writes messages. */
   public static final MarshalContext SHARED = new MarshalContext();
@@ -55,10 +59,12 @@ public final class MarshalContext {
   private volatile MarshalConfig config;
   // the program's own and those the resolver answered, for the life of the process
   private final ConcurrentHashMap<String, Schema> schemas = new ConcurrentHashMap<>();
-  // from descriptors callers sent, at most MAX_SENT_SCHEMAS
+  // from descriptors callers sent, at most MAX_SENT_SCHEMAS and MAX_SENT_BYTES
   private final ConcurrentHashMap<String, Schema> sent = new ConcurrentHashMap<>();
+  private final AtomicLong sentBytes = new AtomicLong();
   private final ConcurrentHashMap<String, Registration> registered = new ConcurrentHashMap<>();
   private final ConcurrentHashMap<Pair, Transcoder> transcoders = new ConcurrentHashMap<>();
+  private final AtomicLong transcoderBytes = new AtomicLong();
 
   // the hashes written or read since the last report to the resolver, all guarded by seenLock
   private final ReentrantLock seenLock = new ReentrantLock();
@@ -82,6 +88,28 @@ public final class MarshalContext {
 
   public MarshalConfig config() {
     return config;
+  }
+
+  /** How many levels deep a message this context reads may nest. */
+  int maxDepth() {
+    return config.maxDepth();
+  }
+
+  /** How many bytes long the canonical text of a schema this context compiles may be. */
+  int maxSchemaText() {
+    return config.maxSchemaText();
+  }
+
+  /** How many schemas are kept for callers, and how many transcoders. */
+  List<Integer> kept() {
+    return List.of(sent.size(), transcoders.size());
+  }
+
+  /** Keeps a value in a cache of MAX_SENT_SCHEMAS and MAX_SENT_BYTES, when there is room for it. */
+  private static <K, V> void keep(ConcurrentHashMap<K, V> cache, AtomicLong bytes, K key, V value, long size) {
+    if (cache.size() >= MAX_SENT_SCHEMAS) return;
+    // counted before the value is kept, so threads that keep at once do not pass the bound together
+    if (bytes.addAndGet(size) > MAX_SENT_BYTES || cache.putIfAbsent(key, value) != null) bytes.addAndGet(-size);
   }
 
   /**
@@ -135,7 +163,7 @@ public final class MarshalContext {
     if (held != null) return held;
     Schema compiled;
     try {
-      compiled = codec.compileDescriptor();
+      compiled = codec.compileDescriptor(maxSchemaText());
     } catch (EncodeException e) {
       throw codec.descriptor().isEmpty() ? e : e.at(codec.name());
     }
@@ -163,8 +191,8 @@ public final class MarshalContext {
     if (held == null) held = sent.get(hash);
     if (held != null) return new Found(held, null);
     if (sentDescriptor.length > 0) {
-      Schema s = Schema.compileDescriptorJson(sentDescriptor, hash);
-      if (sent.size() < MAX_SENT_SCHEMAS) sent.put(hash, s);
+      Schema s = Schema.compileDescriptorJson(sentDescriptor, hash, maxSchemaText());
+      keep(sent, sentBytes, hash, s, s.size);
       return new Found(s, null);
     }
     MarshalConfig c = config;
@@ -173,7 +201,7 @@ public final class MarshalContext {
     try {
       byte[] text = within(c.timeout(), () -> resolver.resolve(List.of(hash)).get(hash));
       if (text == null) return Found.NOTHING;
-      Schema s = Schema.compileDescriptorJson(text, hash);
+      Schema s = Schema.compileDescriptorJson(text, hash, maxSchemaText());
       schemas.put(hash, s);
       return new Found(s, null);
     } catch (ResolverFailure e) {
@@ -243,8 +271,8 @@ public final class MarshalContext {
     var key = new Pair(writer.hashHex(), reader.hashHex());
     Transcoder held = transcoders.get(key);
     if (held != null) return held;
-    var t = new Transcoder(writer, reader);
-    if (transcoders.size() < MAX_SENT_SCHEMAS) transcoders.put(key, t);
+    var t = new Transcoder(writer, reader, maxSchemaText());
+    keep(transcoders, transcoderBytes, key, t, t.size);
     return t;
   }
 
@@ -252,11 +280,13 @@ public final class MarshalContext {
    * Reads a message in msgpack that was written under the schema hash {@code writer} (64 hex digits) as the codec's
    * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the context
    * looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
-   * UnknownSchemaException, or with UnknownSchema.PASS answered Undecoded.
+   * UnknownSchemaException, or with UnknownSchema.PASS answered Undecoded. The message is held to this context's
+   * maxDepth, as it is written and as it is transcoded.
    */
   public <T> Decoded<T> decodeFrom(Codec<T> codec, String writer, byte[] bytes) {
     seen(writer);
-    if (writer.equals(codec.schema())) return new Decoded.Message<>(codec.decode(bytes));
+    int limit = maxDepth();
+    if (writer.equals(codec.schema())) return new Decoded.Message<>(codec.decode(bytes, limit));
     String under = codec.name() + ": written under the schema " + writer;
     Schema reader;
     try {
@@ -277,11 +307,11 @@ public final class MarshalContext {
     }
     byte[] transcoded;
     try {
-      transcoded = t.transcode(bytes);
+      transcoded = t.transcode(bytes, limit);
     } catch (EncodeException e) {
       throw e.at(codec.name());
     }
-    return new Decoded.Message<>(codec.decode(transcoded));
+    return new Decoded.Message<>(codec.decode(transcoded, limit));
   }
 
   /**

@@ -8,6 +8,7 @@ lazy val encode = (project in file("."))
   .settings(
     name := "encode",
     scalacOptions ++= Seq("-deprecation", "-feature", "-unchecked"),
+    Test / parallelExecution := false, // DepthTest sets the shared context's maxDepth, which every reader takes
     libraryDependencies += "org.scalameta" %% "munit" % "1.0.0" % Test,
   )
 

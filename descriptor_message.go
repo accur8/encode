@@ -65,7 +65,8 @@ func descriptorOfDescriptor() *Descriptor {
 }
 
 var descriptorSchema = sync.OnceValue(func() *Schema {
-	s, err := Compile(descriptorOfDescriptor())
+	// Under the default and not the shared context's setting: a program that sets a low one still reads descriptors.
+	s, err := compile(descriptorOfDescriptor(), DefaultMaxSchemaText)
 	if err != nil {
 		panic("encode: the descriptor of Descriptor does not compile: " + err.Error())
 	}
@@ -77,7 +78,7 @@ func DescriptorSchema() *Schema { return descriptorSchema() }
 
 // ReadDescriptorJSON reads a Descriptor from the JSON form.
 func ReadDescriptorJSON(text []byte) (*Descriptor, error) {
-	v, err := DescriptorSchema().DecodeJSON(text, RefuseUnknown)
+	v, err := DescriptorSchema().decodeJSON(text, RefuseUnknown, maxDescriptorDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -86,7 +87,7 @@ func ReadDescriptorJSON(text []byte) (*Descriptor, error) {
 
 // ReadDescriptor reads a Descriptor from the msgpack form.
 func ReadDescriptor(b []byte) (*Descriptor, error) {
-	v, err := DescriptorSchema().Decode(b)
+	v, err := DescriptorSchema().decode(b, maxDescriptorDepth)
 	if err != nil {
 		return nil, err
 	}

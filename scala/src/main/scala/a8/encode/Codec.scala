@@ -25,9 +25,11 @@ final case class Codec[T](
   /** The Schema of the codec's descriptor. Refuses a codec with no descriptor, and a descriptor that does not
     * compile or does not have the codec's schema hash.
     */
-  def compileDescriptor(): Schema = {
+  def compileDescriptor(): Schema = compileDescriptor(MarshalContext.shared.maxSchemaText)
+
+  private[encode] def compileDescriptor(maxText: Int): Schema = {
     if (descriptor.isEmpty) throw new EncodeException(s"$name: the codec has no descriptor")
-    Schema.compileDescriptorJson(descriptor.getBytes(StandardCharsets.UTF_8), schema)
+    Schema.compileDescriptorJson(descriptor.getBytes(StandardCharsets.UTF_8), schema, maxText)
   }
 
   /** The descriptor as the bytes an RPC header's requestDescriptor or responseDescriptor carries. */
@@ -37,8 +39,10 @@ final case class Codec[T](
   def encode(m: T): Array[Byte] = { val w = new Writer; write(w, m); w.toByteArray }
 
   /** The one message b holds, with nothing after the message. */
-  def decode(b: Array[Byte]): T = {
-    val r = new Reader(b)
+  def decode(b: Array[Byte]): T = decode(b, MarshalContext.shared.maxDepth)
+
+  private[encode] def decode(b: Array[Byte], limit: Int): T = {
+    val r = new Reader(b, limit)
     val m = read(r)
     Encode.at(name)(r.done())
     m

@@ -103,6 +103,27 @@ final class Testing {
     return ((List<?>) list).stream().map(x -> ((RecordValue) x).fields()).toList();
   }
 
+  /** A long input by a rule: each part's text so many times over (vectors/README.md). */
+  static String repeated(Object parts) {
+    var out = new StringBuilder();
+    for (var part : records(parts)) out.append(((String) part.get(0)).repeat(Math.toIntExact((Long) part.get(1))));
+    return out.toString();
+  }
+
+  /** The declared types of a group's member "deep", and of a long input. */
+  static final Descriptor.Declared PART = new Descriptor.Declared("Part", new Descriptor.RecordShape(
+      new Descriptor.Field("text", Type.STR), new Descriptor.Field("times", Type.INT, "1")));
+
+  static final Type PARTS = Type.nullable(new Type.Named("Parts"));
+  static final Descriptor.Declared PARTS_LIST = new Descriptor.Declared("Parts", new Descriptor.OverShape(new Type.List(new Type.Named("Part"))));
+
+  /** read is refused with an error that ends with want. */
+  static void refusedEnding(String what, String want, Executable read) {
+    String message = assertThrows(EncodeException.class, read, what).getMessage();
+    String end = message.substring(Math.max(0, message.length() - 200));
+    assertTrue(message.endsWith(want), what + ": ..." + end + "; want \"" + want + "\"");
+  }
+
   static String jsonText(Object json) {
     return ((Json) json).text();
   }

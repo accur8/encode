@@ -55,54 +55,66 @@ final class Values {
 
   // --- JSON ---
 
+  // readJson is on the thread's stack for each level of a message, with room for all its locals: so a method for each kind,
+  // and a T? is no call more.
   static Object readJson(Node n, JsonReader r) {
+    if (n.kind == Node.Kind.NULLABLE) {
+      if (r.nul()) return null;
+      n = n.elem; // which is no T? itself
+    }
     return switch (n.kind) {
       case PRIM -> readJsonPrim(n, r);
-      case NULLABLE -> r.nul() ? null : readJson(n.elem, r);
-      case LIST -> {
-        r.arrayOpen();
-        var list = new ArrayList<Object>();
-        while (r.arrayMore(list.isEmpty())) {
-          try {
-            list.add(readJson(n.elem, r));
-          } catch (EncodeException e) {
-            throw e.at("[" + list.size() + "]");
-          }
-        }
-        yield Collections.unmodifiableList(list);
-      }
-      case MAP -> {
-        r.mapOpen();
-        var entries = new ArrayList<Object>();
-        while (r.mapMore(entries.isEmpty())) {
-          Object key = readJson(n.key, r);
-          r.pairValue();
-          Object value;
-          try {
-            value = readJson(n.elem, r);
-          } catch (EncodeException e) {
-            throw e.at("[" + key + "]");
-          }
-          r.pairEnd();
-          entries.add(new Entry(key, value));
-        }
-        yield Collections.unmodifiableList(entries);
-      }
+      case NULLABLE -> throw new IllegalStateException("a T? of a T?");
+      case LIST -> readJsonList(n, r);
+      case MAP -> readJsonMap(n, r);
       case RECORD -> readJsonRecord(n, r, false);
       case ENUM -> readJsonEnum(n, r);
-      case UNION -> {
-        if (n.nullable && r.nul()) yield null;
-        int i = r.tag(n.memberNames, n.name);
-        Object v;
-        try {
-          v = readJson(n.members[i], r);
-        } catch (EncodeException e) {
-          throw e.at(n.name);
-        }
-        r.tagEnd();
-        yield new MemberValue(i, v);
-      }
+      case UNION -> readJsonUnion(n, r);
     };
+  }
+
+  private static Object readJsonList(Node n, JsonReader r) {
+    r.arrayOpen();
+    var list = new ArrayList<Object>();
+    while (r.arrayMore(list.isEmpty())) {
+      try {
+        list.add(readJson(n.elem, r));
+      } catch (EncodeException e) {
+        throw e.at("[" + list.size() + "]");
+      }
+    }
+    return Collections.unmodifiableList(list);
+  }
+
+  private static Object readJsonMap(Node n, JsonReader r) {
+    r.mapOpen();
+    var entries = new ArrayList<Object>();
+    while (r.mapMore(entries.isEmpty())) {
+      Object key = readJson(n.key, r);
+      r.pairValue();
+      Object value;
+      try {
+        value = readJson(n.elem, r);
+      } catch (EncodeException e) {
+        throw e.at("[" + key + "]");
+      }
+      r.pairEnd();
+      entries.add(new Entry(key, value));
+    }
+    return Collections.unmodifiableList(entries);
+  }
+
+  private static Object readJsonUnion(Node n, JsonReader r) {
+    if (n.nullable && r.nul()) return null;
+    int i = r.tag(n.memberNames, n.name);
+    Object v;
+    try {
+      v = readJson(n.members[i], r);
+    } catch (EncodeException e) {
+      throw e.at(n.name);
+    }
+    r.tagEnd();
+    return new MemberValue(i, v);
   }
 
   private static Object readJsonPrim(Node n, JsonReader r) {
@@ -146,6 +158,7 @@ final class Values {
     String at = n.name;
     try {
       r.objectOpen();
+      if (r.room != null) takeRecord(n, r);
       for (String key = r.key(true); key != null; key = r.key(false)) {
         Integer i = n.byLower.get(key);
         if (i != null) {
@@ -164,13 +177,29 @@ final class Values {
     } catch (EncodeException e) {
       throw e.at(at);
     }
+    fill(n, r, values, seen);
+    return new RecordValue(values);
+  }
+
+  /**
+   * Counts a record of a default that has been opened. A method apart, as fill is: readJsonRecord is on the stack for each
+   * level of a message.
+   */
+  private static void takeRecord(Node n, JsonReader r) {
+    r.room.take(n.fields.length, r.openContainers());
+  }
+
+  /** Gives each field the object did not have its default, or null. */
+  private static void fill(Node n, JsonReader r, Object[] values, boolean[] seen) {
     for (int i = 0; i < values.length; i++) {
       if (seen[i]) continue;
       Node.Field f = n.fields[i];
-      if (f.hasDefault) values[i] = f.defaultValue;
-      else if (!f.type.mayBeNull()) throw Encode.jsonMissing(place(n, f));
+      if (f.hasDefault) {
+        // the object has been closed, and was one level more
+        if (r.room != null) r.room.take(f.defaultSize, r.openContainers() + 1 + f.defaultDepth);
+        values[i] = f.defaultValue;
+      } else if (!f.type.mayBeNull()) throw Encode.jsonMissing(place(n, f));
     }
-    return new RecordValue(values);
   }
 
   static void writeJson(Node n, JsonWriter w, Object v) {

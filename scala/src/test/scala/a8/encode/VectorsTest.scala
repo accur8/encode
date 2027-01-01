@@ -19,7 +19,14 @@ class VectorsTest extends munit.FunSuite {
           Field("hash", Type.Str, Some(Json("\"\""))), Field("values", Type.List(Type.Named("Held")), Some(Json("[]"))),
           Field("refused", Type.List(Type.Named("Refused")), Some(Json("[]"))),
           // refusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else
-          Field("refusedDescriptor", nullable(Type.Str))))),
+          Field("refusedDescriptor", nullable(Type.Str)),
+          Field("deep", Type.List(Type.Named("Deep")), Some(Json("[]")))))),
+        Declared("Deep", Shape.Record(Vector(
+          Field("about", Type.Str), Field("json", nullable(Type.Named("Parts"))), Field("msgpack", nullable(Type.Named("Parts"))),
+          Field("reads", nullable(Type.Named("Parts"))), Field("refused", nullable(Type.Str))))),
+        Declared("Part", Shape.Record(Vector(Field("text", Type.Str), Field("times", Type.Int, Some(Json("1")))))),
+        // a long input by a rule: each part's text so many times over
+        Declared("Parts", Shape.Over(Type.List(Type.Named("Part")))),
         Declared("Held", Shape.Record(Vector(
           Field("json", Type.Json), Field("msgpack", Type.Str), Field("reads", Type.List(Type.Json), Some(Json("[]")))))),
         Declared("Refused", Shape.Record(Vector(
@@ -95,6 +102,20 @@ class VectorsTest extends munit.FunSuite {
                 fail(s"refused $i was read; want an error at \"$at\"")
               } catch { case e: EncodeException => e.getMessage }
             assert(error.startsWith(at), s"refused $i: $error; want an error at \"$at\"")
+          }
+          // Messages that nest deep, or are wide: refused, or read from each form given and written in each.
+          for (d <- group(7).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields)) {
+            val json = Option(d(1)).map(TranscoderTest.repeated)
+            val msgpack = Option(d(2)).map(TranscoderTest.repeated)
+            val reads = Option(d(3)).map(TranscoderTest.repeated)
+            if (d(4) != null) {
+              val error = intercept[EncodeException](json.fold(s.decode(unhex(msgpack.get)))(t => s.decodeJson(t.getBytes(UTF_8)))).getMessage
+              assert(error.endsWith(d(4).asInstanceOf[String]), s"${d(0)}: ...${error.takeRight(200)}; want \"${d(4)}\"")
+            } else
+              for (v <- (json ++ reads).map(t => s.decodeJson(t.getBytes(UTF_8))) ++ msgpack.map(m => s.decode(unhex(m)))) {
+                json.foreach(t => assert(t == text(s.encodeJson(v)), s"${d(0)}: written in JSON otherwise"))
+                msgpack.foreach(m => assert(m == hex(s.encode(v)), s"${d(0)}: written in msgpack otherwise"))
+              }
           }
         }
       }

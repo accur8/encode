@@ -3,8 +3,6 @@ package io.accur8.encode;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HexFormat;
 import java.util.Locale;
 
@@ -18,9 +16,43 @@ public final class Schema {
   private final byte[] hash;
   private final String hashHex;
 
-  Schema(Node root) {
+  /**
+   * How many types may be open at once, a type being open while the types inside it are compiled or written: the compiler,
+   * the writer of the text and a transcoder's planner call themselves for each. The same in every library (spec/README.md,
+   * section 8).
+   */
+  static final int MAX_OPEN_TYPES = 64;
+
+  /**
+   * How many bytes long a declared type's name may be: the name is in the name of each list, Map and T? of the type, and
+   * of each of an enum's cases.
+   */
+  static final int MAX_TYPE_NAME = 256;
+
+  /**
+   * How many levels deep a descriptor may nest as a message, in either form, and a default with each record in it filled,
+   * whatever the context's maxDepth: a caller of a server sends a descriptor, and it is read on a thread's stack. Only
+   * a type written inside another nests a descriptor, as a list of lists does, and not one that is named: a descriptor
+   * with every type named is some 15 levels.
+   */
+  static final int MAX_DESCRIPTOR_DEPTH = 100;
+
+  /**
+   * The bytes the schema is made from, its canonical text and its descriptor in JSON: what it takes to hold is in
+   * proportion.
+   */
+  final long size;
+
+  private Schema(Node root, int maxText, int descriptorBytes) {
     this.root = root;
-    this.canonicalText = textOf(root);
+    var w = new TextWriter(maxText);
+    try {
+      w.write(root);
+    } catch (EncodeException e) {
+      throw e.at(root.name);
+    }
+    this.canonicalText = w.text();
+    this.size = (long) w.length() + descriptorBytes;
     try {
       this.hash = MessageDigest.getInstance("SHA-256").digest(canonicalText.getBytes(StandardCharsets.UTF_8));
     } catch (NoSuchAlgorithmException e) {
@@ -51,7 +83,11 @@ public final class Schema {
 
   /** One value from JSON text. passUnknown: a name a record does not have is read past. */
   public Object decodeJson(byte[] text, boolean passUnknown) {
-    var r = new JsonReader(text, passUnknown);
+    return decodeJson(text, passUnknown, MarshalContext.SHARED.maxDepth());
+  }
+
+  Object decodeJson(byte[] text, boolean passUnknown, int limit) {
+    var r = new JsonReader(text, passUnknown, limit);
     Object v = Values.readJson(root, r);
     r.done();
     return v;
@@ -66,7 +102,11 @@ public final class Schema {
 
   /** One value from the msgpack form. */
   public Object decode(byte[] b) {
-    var r = new Reader(b);
+    return decode(b, MarshalContext.SHARED.maxDepth());
+  }
+
+  Object decode(byte[] b, int limit) {
+    var r = new Reader(b, limit);
     Object v = Values.read(root, r);
     r.done();
     return v;
@@ -79,9 +119,21 @@ public final class Schema {
     return w.toByteArray();
   }
 
-  /** Checks a Descriptor and makes the Schema of the Descriptor's root. */
+  /**
+   * Checks a Descriptor and makes the Schema of the Descriptor's root. The schema is held to the maxSchemaText of
+   * MarshalContext.SHARED.
+   */
   public static Schema compile(Descriptor d) {
-    return new Schema(new Compiler(d).root());
+    return compile(d, MarshalContext.SHARED.maxSchemaText(), 0);
+  }
+
+  /** descriptorBytes: the length of the descriptor in JSON, 0 when it was not read from there. */
+  static Schema compile(Descriptor d, int maxText, int descriptorBytes) {
+    return new Schema(new Compiler(d, maxText).root(), maxText, descriptorBytes);
+  }
+
+  static EncodeException tooManyOpen() {
+    return new EncodeException("the types nest deeper than the limit of " + MAX_OPEN_TYPES);
   }
 
   /**
@@ -90,9 +142,13 @@ public final class Schema {
    * CompileDescriptorJSON.
    */
   public static Schema compileDescriptorJson(byte[] text, String hash) {
+    return compileDescriptorJson(text, hash, MarshalContext.SHARED.maxSchemaText());
+  }
+
+  static Schema compileDescriptorJson(byte[] text, String hash, int maxText) {
     Schema s;
     try {
-      s = compile(DescriptorMessage.readJson(text));
+      s = compile(DescriptorMessage.readJson(text), maxText, text.length);
     } catch (EncodeException e) {
       throw e.at("the descriptor");
     }
@@ -100,88 +156,7 @@ public final class Schema {
     return s;
   }
 
-  /** The canonical text of a type, standing alone. */
-  static String textOf(Node n) {
-    var b = new StringBuilder();
-    writeText(b, n, new ArrayDeque<>());
-    return b.toString();
-  }
-
   static String lower(String s) {
     return s.toLowerCase(Locale.ROOT);
-  }
-
-  /** Writes a node's canonical text. open: the records and enums being written, innermost first. */
-  private static void writeText(StringBuilder b, Node n, Deque<Node> open) {
-    switch (n.kind) {
-      case PRIM -> b.append(lower(n.name));
-      case LIST -> {
-        b.append('[');
-        writeText(b, n.elem, open);
-        b.append(']');
-      }
-      case MAP -> {
-        b.append("map[");
-        writeText(b, n.key, open);
-        b.append(',');
-        writeText(b, n.elem, open);
-        b.append(']');
-      }
-      case NULLABLE -> {
-        writeText(b, n.elem, open);
-        b.append("|null");
-      }
-      case UNION -> {
-        for (int i = 0; i < n.members.length; i++) {
-          if (i > 0) b.append('|');
-          Node m = n.members[i];
-          String name = n.memberNames.get(i);
-          // A type over Str is a member by the type's own name.
-          if (m.kind != Node.Kind.PRIM || !name.equalsIgnoreCase(m.prim.word())) b.append(lower(name)).append('=');
-          writeText(b, m, open);
-        }
-        if (n.nullable) b.append("|null");
-      }
-      case RECORD, ENUM -> {
-        int at = 0;
-        for (Node o : open) {
-          if (o == n) {
-            b.append('^').append(at);
-            return;
-          }
-          at++;
-        }
-        open.push(n);
-        if (n.kind == Node.Kind.RECORD) {
-          b.append("record{");
-          writeFields(b, n, open);
-        } else {
-          b.append("enum{");
-          for (int i = 0; i < n.caseRecords.length; i++) {
-            if (i > 0) b.append(',');
-            b.append(lower(n.caseNames.get(i)));
-            if (n.caseRecords[i] != null) {
-              b.append('(');
-              // A case's fields are not a record of their own in the text: ^n counts the enum.
-              writeFields(b, n.caseRecords[i], open);
-              b.append(')');
-            }
-          }
-        }
-        b.append('}');
-        open.pop();
-      }
-    }
-  }
-
-  private static void writeFields(StringBuilder b, Node n, Deque<Node> open) {
-    for (int at = 0; at < n.wire.length; at++) {
-      Node.Field f = n.fields[n.wire[at]];
-      if (at > 0) b.append(',');
-      b.append(f.lower);
-      if (f.hasDefault) b.append('?');
-      b.append(':');
-      writeText(b, f.type, open);
-    }
   }
 }

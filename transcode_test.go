@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,12 @@ type transcodeGroup struct {
 		Writer json.RawMessage `json:"writer"`
 		At     string          `json:"at"`
 	} `json:"refusedMessages"`
+	Deep []struct {
+		About   string       `json:"about"`
+		Msgpack repeatedText `json:"msgpack"`
+		Reader  repeatedText `json:"reader"`
+		Refused string       `json:"refused"`
+	} `json:"deep"`
 }
 
 func compileVector(t *testing.T, where string, raw json.RawMessage) *Schema {
@@ -112,6 +119,22 @@ func TestTranscodeVectors(t *testing.T) {
 				}
 				if _, err := tc.Transcode(packed); err == nil || !strings.HasPrefix(err.Error(), m.At) {
 					t.Errorf("%s: refused message %d: %v; want an error at %q", where, i, err, m.At)
+				}
+			}
+			for _, d := range g.Deep {
+				out, err := tc.Transcode(d.Msgpack.bytes(t))
+				if d.Refused != "" {
+					if err == nil || !strings.HasSuffix(err.Error(), d.Refused) {
+						t.Errorf("%s: %s: %s; want the refusal %q", where, d.About, short(err), d.Refused)
+					}
+					continue
+				}
+				if err != nil || !bytes.Equal(out, d.Reader.bytes(t)) {
+					t.Errorf("%s: %s: rewritten otherwise, %s", where, d.About, short(err))
+					continue
+				}
+				if _, err := reader.Decode(out); err != nil {
+					t.Errorf("%s: %s: the reader: %s", where, d.About, short(err))
 				}
 			}
 		}
@@ -204,24 +227,38 @@ func deep(n int, opening ...byte) []byte {
 	return append(bytes.Repeat(opening, n), 0xc0)
 }
 
-// TestSkipDeep: a value is read past however deep it nests. A Skip that calls itself for every level passes the
-// limit on a goroutine's stack, which ends the process.
+// TestSkipDeep: a value is read past without a call for each level, and no deeper than the limit.
 func TestSkipDeep(t *testing.T) {
-	const levels = 10_000_000
-	for name, b := range map[string][]byte{
-		"arrays":                      deep(levels, 0x91),
-		"maps, each the value of one": deep(levels, 0x81, 0x01),
-		"maps, each the key of one":   append(deep(levels, 0x81), make([]byte, levels)...),
+	for name, form := range map[string]struct {
+		opening []byte
+		keys    bool
+	}{
+		"arrays":                      {opening: []byte{0x91}},
+		"maps, each the value of one": {opening: []byte{0x81, 0x01}},
+		"maps, each the key of one":   {opening: []byte{0x81}, keys: true},
 	} {
-		r := NewReader(append(b, 0x07))
+		message := func(levels int) []byte {
+			b := deep(levels, form.opening...)
+			if form.keys {
+				b = append(b, make([]byte, levels)...)
+			}
+			return append(b, 0x07)
+		}
+		r := NewReader(message(DefaultMaxDepth))
 		if err := r.Skip(); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if i, err := r.Int(); err != nil || i != 7 || r.Done() != nil {
 			t.Fatalf("%s: the value after is %d, %v", name, i, err)
 		}
+		want := fmt.Sprintf("the message nests deeper than the limit of %d levels at byte %d", DefaultMaxDepth, DefaultMaxDepth*len(form.opening))
+		for _, levels := range []int{DefaultMaxDepth + 1, 1_000_000} {
+			if err := NewReader(message(levels)).Skip(); err == nil || err.Error() != want {
+				t.Errorf("%s, %d levels: %v; want %q", name, levels, err, want)
+			}
+		}
 	}
-	if err := NewReader(bytes.Repeat([]byte{0x91}, levels)).Skip(); err == nil || err.Error() != "an array of 1 values at byte 10000000, and the message has 0 bytes left" {
+	if err := NewReader(bytes.Repeat([]byte{0x91}, 200)).Skip(); err == nil || err.Error() != "an array of 1 values at byte 200, and the message has 0 bytes left" {
 		t.Fatalf("arrays cut short: %v", err)
 	}
 }

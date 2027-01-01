@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -160,9 +161,17 @@ type JSONReader struct {
 	written []byte
 	// PassUnknown: a name a record does not have is read past. Otherwise the name is refused (Unknown).
 	PassUnknown bool
+	// depth is how many arrays and objects are open, and limit how many may be (MarshalConfig.MaxDepth).
+	depth, limit int
+	// room is what the defaults of a schema may still come to, while the reader reads one of them (pendingDefault.read);
+	// nil for the reader of a message.
+	room *defaultsRead
 }
 
-func NewJSONReader(b []byte) *JSONReader { return &JSONReader{b: b} }
+// NewJSONReader is a JSONReader held to the shared context's MaxDepth.
+func NewJSONReader(b []byte) *JSONReader { return newJSONReader(b, shared.depth()) }
+
+func newJSONReader(b []byte, limit int) *JSONReader { return &JSONReader{b: b, limit: limit} }
 
 func (r *JSONReader) space() {
 	for r.i < len(r.b) {
@@ -219,6 +228,29 @@ func (r *JSONReader) punct(c byte, wanted string) error {
 		return nil
 	}
 	return r.not(wanted)
+}
+
+// open reads the opening of an array or an object, after any space. One past the limit is refused and not read.
+func (r *JSONReader) open(c byte, wanted string) error {
+	r.space()
+	if r.i >= len(r.b) || r.b[r.i] != c {
+		return r.not(wanted)
+	}
+	if r.depth >= r.limit {
+		return &depthError{r.limit, r.i}
+	}
+	r.i++
+	r.depth++
+	return nil
+}
+
+// close reads the close of an array or an object, after any space.
+func (r *JSONReader) close(c byte, wanted string) error {
+	if err := r.punct(c, wanted); err != nil {
+		return err
+	}
+	r.depth--
+	return nil
 }
 
 // Null reads a null when a null is next, and says whether one was.
@@ -400,7 +432,7 @@ func (r *JSONReader) Bytes() ([]byte, error) {
 }
 
 // ArrayOpen reads the opening of an array. ArrayMore is next, before each value.
-func (r *JSONReader) ArrayOpen() error { return r.punct('[', "an array") }
+func (r *JSONReader) ArrayOpen() error { return r.open('[', "an array") }
 
 // ArrayMore says whether the array has another value, and reads up to that value: the comma before it, or the
 // array's close when there is none. first: whether the value would be the array's first, which this sets false.
@@ -412,6 +444,7 @@ func (r *JSONReader) more(first *bool, closing byte, wanted string) (bool, error
 	r.space()
 	if r.i < len(r.b) && r.b[r.i] == closing {
 		r.i++
+		r.depth--
 		return false, nil
 	}
 	if !*first {
@@ -429,7 +462,7 @@ func (r *JSONReader) more(first *bool, closing byte, wanted string) (bool, error
 
 // MapOpen reads the opening of a Map: a list of [key, value] pairs. MapMore is next.
 func (r *JSONReader) MapOpen() error {
-	return r.punct('[', "a Map, which is a list of [key, value] pairs")
+	return r.open('[', "a Map, which is a list of [key, value] pairs")
 }
 
 // MapMore says whether the Map has another pair, and reads up to that pair's key. The key is next, then
@@ -439,17 +472,17 @@ func (r *JSONReader) MapMore(first *bool) (bool, error) {
 	if err != nil || !more {
 		return false, err
 	}
-	return true, r.punct('[', "a [key, value] pair")
+	return true, r.open('[', "a [key, value] pair")
 }
 
 // PairValue reads from a pair's key up to the pair's value.
 func (r *JSONReader) PairValue() error { return r.punct(',', "a comma and the pair's value") }
 
 // PairEnd reads the close of a pair.
-func (r *JSONReader) PairEnd() error { return r.punct(']', "the end of the pair: a key and a value") }
+func (r *JSONReader) PairEnd() error { return r.close(']', "the end of the pair: a key and a value") }
 
 // ObjectOpen reads the opening of an object. Key is next, before each value.
-func (r *JSONReader) ObjectOpen() error { return r.punct('{', "an object") }
+func (r *JSONReader) ObjectOpen() error { return r.open('{', "an object") }
 
 // name reads the next member's name and the colon, or the object's close.
 func (r *JSONReader) name(first *bool) ([]byte, bool, error) {
@@ -487,11 +520,15 @@ func (r *JSONReader) Key(first *bool) ([]byte, bool, error) {
 }
 
 // Skip reads past one value of any kind: the value of a field the record does not have. The value is held to
-// JSON's grammar, so text that is not JSON is refused wherever in a message the text is.
-func (r *JSONReader) Skip() error {
+// JSON's grammar, so text that is not JSON is refused wherever in a message the text is, and to the limit on how deep
+// the message nests.
+func (r *JSONReader) Skip() error { return r.skip(r.limit) }
+
+// skip is Skip with a limit of its own.
+func (r *JSONReader) skip(limit int) error {
 	r.space()
 	start := r.i
-	if err := r.span(); err != nil {
+	if err := r.span(limit); err != nil {
 		return err
 	}
 	if !json.Valid(r.b[start:r.i]) {
@@ -501,7 +538,7 @@ func (r *JSONReader) Skip() error {
 }
 
 // span reads to the end of one value by its brackets and quotes alone.
-func (r *JSONReader) span() error {
+func (r *JSONReader) span(limit int) error {
 	depth := 0
 	for {
 		r.space()
@@ -510,6 +547,9 @@ func (r *JSONReader) span() error {
 		}
 		switch c := r.b[r.i]; {
 		case c == '{' || c == '[':
+			if r.depth+depth >= limit {
+				return &depthError{limit, r.i}
+			}
 			depth++
 			r.i++
 		case c == '}' || c == ']':
@@ -607,7 +647,7 @@ func (r *JSONReader) Case(names []string, name string) (int, error) {
 // Tag reads which member of the union `name` is next, up to the value: {"name": . The value is next, and
 // TagEnd after the value. names: the members in the order of their indexes.
 func (r *JSONReader) Tag(names []string, name string) (int, error) {
-	if err := r.punct('{', "an object with one name, a member of "+name); err != nil {
+	if err := r.open('{', "an object with one name, a member of "+name); err != nil {
 		return 0, At(err, name)
 	}
 	first := true
@@ -623,7 +663,7 @@ func (r *JSONReader) Tag(names []string, name string) (int, error) {
 
 // TagEnd reads the close of what Tag opened.
 func (r *JSONReader) TagEnd() error {
-	return r.punct('}', "the end of the object: one name and its value")
+	return r.close('}', "the end of the object: one name and its value")
 }
 
 // CaseTag reads which case of the enum `name`, an enum with a case that has fields, is next:
@@ -640,8 +680,12 @@ func (r *JSONReader) CaseTag(names []string, name string) (index int, bare bool,
 		index, err = r.index(names, name, "a case")
 		return index, true, err
 	}
+	if r.depth >= r.limit {
+		return 0, false, At(&depthError{r.limit, r.i}, name)
+	}
 	open := r.i
 	r.i++
+	r.depth++
 	first := true
 	for {
 		text, more, err := r.name(&first)
@@ -654,9 +698,11 @@ func (r *JSONReader) CaseTag(names []string, name string) (index int, bare bool,
 		if strings.EqualFold(string(text), "case") {
 			index, err := r.index(names, name, "a case")
 			r.i = open
+			r.depth--
 			return index, false, err
 		}
-		if err := r.Skip(); err != nil {
+		// With no limit: what is passed over is read again as what it is, and may be a Json, whose inside has none.
+		if err := r.skip(math.MaxInt); err != nil {
 			return 0, false, At(err, name)
 		}
 	}

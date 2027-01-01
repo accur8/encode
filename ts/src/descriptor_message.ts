@@ -2,8 +2,9 @@
 // descriptorOfDescriptor describes. A Descriptor is read and written by that type's Schema, in the JSON form and
 // in the msgpack form, as any message is.
 
-import { Case, Declared, Descriptor, Field, Scalar, Schema, Shape, Type, compile, typeWords } from "./descriptor.js";
+import { Case, Declared, Descriptor, Field, Scalar, Schema, Shape, Type, compileWithin, typeWords } from "./descriptor.js";
 import { EncodeError, Json } from "./prims.js";
+import { DEFAULT_MAX_SCHEMA_TEXT, MAX_DESCRIPTOR_DEPTH } from "./schema_limits.js";
 import { CaseValue, Rec, Value } from "./values.js";
 
 const named = (name: string): Type => ({ kind: "Named", name });
@@ -51,7 +52,8 @@ let compiled: Schema | undefined;
 
 /** The Schema of the type Descriptor. */
 export function descriptorSchema(): Schema {
-  return (compiled ??= compile(descriptorOfDescriptor));
+  // Under the default and not the shared context's setting: a program that sets a low one still reads descriptors.
+  return (compiled ??= compileWithin(descriptorOfDescriptor, DEFAULT_MAX_SCHEMA_TEXT, 0));
 }
 
 // The enums Shape and Type of the type Descriptor, each case's index by the case's name. The indexes are the
@@ -149,12 +151,12 @@ function valueOf(d: Descriptor): Value {
 
 /** A Descriptor from the JSON form. */
 export function readDescriptorJson(text: string | Uint8Array): Descriptor {
-  return descriptorOf(descriptorSchema().decodeJson(text));
+  return descriptorOf(descriptorSchema().decodeJsonWithin(text, false, MAX_DESCRIPTOR_DEPTH));
 }
 
 /** A Descriptor from the msgpack form. */
 export function readDescriptor(b: Uint8Array): Descriptor {
-  return descriptorOf(descriptorSchema().decode(b));
+  return descriptorOf(descriptorSchema().decodeWithin(b, MAX_DESCRIPTOR_DEPTH));
 }
 
 /** The Descriptor in the JSON form. */

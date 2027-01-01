@@ -23,6 +23,9 @@ import java.time.{Duration, Instant, LocalDate, LocalTime}
   */
 final class Writer(val buf: Buf = new Buf) {
 
+  /** What the writer's defaults may still add to the message a transcoder writes; null for any other Writer. */
+  private[encode] var room: DefaultsRoom = null
+
   def toByteArray: Array[Byte] = buf.toByteArray
 
   def nil(): Unit = buf.put(0xc0)
@@ -119,10 +122,54 @@ object Writer {
   private def strOpening(n: Int): Int = if (n < 32) 1 else if (n < (1 << 8)) 2 else if (n < (1 << 16)) 3 else 5
 }
 
-/** Reader reads the values of one message in the order the message's schema has them. */
-final class Reader(private[encode] val b: Array[Byte]) {
-  // where the next value starts: a transcoder reads and copies by position (Transcoder)
-  private[encode] var i = 0
+/** Reader reads the values of one message in the order the message's schema has them.
+  *
+  * The reader counts the arrays and maps that are open, by the values each has left, and refuses one that opens past
+  * the limit (MarshalConfig.maxDepth): the code that calls a Reader calls itself for each level of a type that holds
+  * itself.
+  *
+  * i: where the next value starts, which a transcoder reads and copies by (Transcoder). limit: how many containers may
+  * be open. base: how many are open around the reader, which it does not close (inner).
+  */
+final class Reader private (private[encode] val b: Array[Byte], private[encode] var i: Int, limit: Int, base: Int) {
+
+  /** A reader held to the shared context's maxDepth. */
+  def this(b: Array[Byte]) = this(b, 0, MarshalContext.shared.maxDepth, 0)
+
+  private[encode] def this(b: Array[Byte], limit: Int) = this(b, 0, limit, 0)
+
+  // The values not read yet of the innermost container. A value read takes one from left and does nothing else, so left
+  // goes below zero when the container has ended and values after it have been read: each of those is the container's
+  // around it, and open puts that right before the next container opens.
+  private var left = 0
+  // how many containers are open, those around the reader with them
+  private var open = base
+  // left of each container around the innermost, the outermost first
+  private var outer = new Array[Int](8)
+
+  /** How many containers are open: right when one has just opened, and until a value is read. */
+  private[encode] def depth: Int = open
+
+  /** A reader of `b` from `i` on, of a value that has `depth` containers open around it: they count toward the limit,
+    * and the reader does not close them.
+    */
+  private[encode] def inner(b: Array[Byte], i: Int, depth: Int): Reader = new Reader(b, i, limit, depth)
+
+  /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One
+    * past the limit is refused, and the reader is left at its opening.
+    */
+  private def opened(n: Int, at: Int): Unit = {
+    while (left <= 0 && open > base) { open -= 1; left += outer(open - base) }
+    if (open >= limit) { i = at; throw Encode.tooDeep(limit, at) }
+    left -= 1 // the container is a value of the one around it, which stays open however few that one has left
+    if (n > 0) {
+      val k = open - base
+      if (k == outer.length) outer = java.util.Arrays.copyOf(outer, 2 * k)
+      outer(k) = left
+      open += 1
+      left = n
+    }
+  }
 
   /** What the next value on the wire is, for an error to say. */
   private def kindName: String = {
@@ -155,13 +202,13 @@ final class Reader(private[encode] val b: Array[Byte]) {
 
   /** Reads a nil when a nil is next, and says whether one was. */
   def nil(): Boolean =
-    if (i < b.length && b(i) == 0xc0.toByte) { i += 1; true } else false
+    if (i < b.length && b(i) == 0xc0.toByte) { i += 1; left -= 1; true } else false
 
   def bool(): Boolean = {
     if (i < b.length) {
       val c = b(i) & 0xff
-      if (c == 0xc2) { i += 1; return false }
-      if (c == 0xc3) { i += 1; return true }
+      if (c == 0xc2) { i += 1; left -= 1; return false }
+      if (c == 0xc3) { i += 1; left -= 1; return true }
     }
     throw not("a boolean")
   }
@@ -170,8 +217,8 @@ final class Reader(private[encode] val b: Array[Byte]) {
   def int(): Long = {
     if (i >= b.length) throw not("an integer")
     val c = b(i) & 0xff
-    if (c < 0x80) { i += 1; return c.toLong }
-    if (c >= 0xe0) { i += 1; return c.toByte.toLong }
+    if (c < 0x80) { i += 1; left -= 1; return c.toLong }
+    if (c >= 0xe0) { i += 1; left -= 1; return c.toByte.toLong }
     if (c >= 0xcc && c <= 0xd3) {
       val size = 1 << ((c - 0xcc) & 3)
       if (b.length - i < 1 + size) throw new EncodeException(s"the message ends inside an integer at byte $i")
@@ -181,9 +228,11 @@ final class Reader(private[encode] val b: Array[Byte]) {
       if (c <= 0xcf) {
         if (u < 0) throw new EncodeException(s"the integer ${java.lang.Long.toUnsignedString(u)} at byte $i is past the largest Int")
         i += 1 + size
+        left -= 1
         return u
       }
       i += 1 + size
+      left -= 1
       return size match {
         case 1 => u.toByte.toLong
         case 2 => u.toShort.toLong
@@ -204,6 +253,7 @@ final class Reader(private[encode] val b: Array[Byte]) {
     if (b.length - i < n) throw new EncodeException(s"the message ends inside a string of $n bytes at byte $i")
     val out = new String(b, i, n, StandardCharsets.UTF_8)
     i += n
+    left -= 1
     out
   }
 
@@ -214,6 +264,7 @@ final class Reader(private[encode] val b: Array[Byte]) {
     if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
     val out = java.util.Arrays.copyOfRange(b, i, i + n)
     i += n
+    left -= 1
     out
   }
 
@@ -221,6 +272,14 @@ final class Reader(private[encode] val b: Array[Byte]) {
     * so a reader never allocates for a count the message cannot back.
     */
   def arrayLen(): Int = {
+    val at = i
+    val n = arrayOpening()
+    opened(n, at)
+    n
+  }
+
+  /** arrayLen, the array not counted: opened is next. */
+  private def arrayOpening(): Int = {
     if (i >= b.length) throw not("an array")
     val c = b(i) & 0xff
     val n =
@@ -244,6 +303,7 @@ final class Reader(private[encode] val b: Array[Byte]) {
     */
   def mapLen(): Int = {
     if (i >= b.length) throw not("a map")
+    val at = i
     val c = b(i) & 0xff
     val n =
       if ((c & 0xf0) == 0x80) { i += 1; c & 0x0f }
@@ -251,6 +311,7 @@ final class Reader(private[encode] val b: Array[Byte]) {
       else if (c == 0xdf) length(4, "a map")
       else throw not("a map")
     if (n > (b.length - i) / 2) throw new EncodeException(s"a map of $n entries at byte $i, and the message has ${b.length - i} bytes left")
+    opened(2 * n, at)
     n
   }
 
@@ -271,24 +332,26 @@ final class Reader(private[encode] val b: Array[Byte]) {
   }
 
   /** Reads past one value of any type the msgpack form has. The values still to be read past are a count and not
-    * calls inside calls, so a value nested deep does not use the thread's stack.
+    * calls inside calls, so a value nested deep does not use the thread's stack. One that nests past the limit is
+    * refused, as by any read.
     */
   def skip(): Unit = {
-    var left = 1L
-    while (left > 0) {
+    var unread = 1L
+    while (unread > 0) {
       if (i >= b.length) throw not("a value")
       val c = b(i) & 0xff
-      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i += 1
+      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) { i += 1; left -= 1 }
       else if (c >= 0xcc && c <= 0xd3) int()
       else if ((c & 0xe0) == 0xa0 || (c >= 0xd9 && c <= 0xdb)) str()
       else if (c >= 0xc4 && c <= 0xc6) {
         val n = length(1 << (c - 0xc4), "bytes")
         if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
         i += n
-      } else if ((c & 0xf0) == 0x90 || c == 0xdc || c == 0xdd) left += arrayLen()
-      else if ((c & 0xf0) == 0x80 || c == 0xde || c == 0xdf) left += 2L * mapLen()
+        left -= 1
+      } else if ((c & 0xf0) == 0x90 || c == 0xdc || c == 0xdd) unread += arrayLen()
+      else if ((c & 0xf0) == 0x80 || c == 0xde || c == 0xdf) unread += 2L * mapLen()
       else throw not("a value")
-      left -= 1
+      unread -= 1
     }
   }
 
@@ -298,7 +361,8 @@ final class Reader(private[encode] val b: Array[Byte]) {
 
   def num(): BigDecimal = {
     val at = i
-    val count = try arrayLen() catch { case _: EncodeException => throw not("a Num: an array of the coefficient and the scale") }
+    val count = try arrayOpening() catch { case _: EncodeException => throw not("a Num: an array of the coefficient and the scale") }
+    opened(count, at)
     if (count != 2) throw new EncodeException(s"the array of $count at byte $at is not a Num: a Num is the coefficient and the scale")
     coefficientScale(at, "Num")
   }
@@ -316,6 +380,7 @@ final class Reader(private[encode] val b: Array[Byte]) {
         throw new EncodeException(s"the $n bytes at byte $start are not a $what's coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes")
       large = new BigInteger(b, i, n)
       i += n
+      left -= 1
     } else small = int()
     val scale = int()
     if (scale > Int.MaxValue || scale < Int.MinValue)
@@ -357,7 +422,8 @@ final class Reader(private[encode] val b: Array[Byte]) {
 
   def money(): Money = {
     val at = i
-    val count = try arrayLen() catch { case _: EncodeException => throw not("a Money: an array of the coefficient, the scale and the currency") }
+    val count = try arrayOpening() catch { case _: EncodeException => throw not("a Money: an array of the coefficient, the scale and the currency") }
+    opened(count, at)
     if (count != 3) throw new EncodeException(s"the array of $count at byte $at is not a Money: a Money is the coefficient, the scale and the currency")
     val amount = coefficientScale(at, "Money")
     val codeAt = i
@@ -381,6 +447,10 @@ object Encode {
     */
   def noCase(name: String, index: Long, what: String): EncodeException =
     new EncodeException(s"$name: the index $index is not $what of $name")
+
+  /** The error of an array, a map or an object that opens past the limit, in both forms. */
+  private[encode] def tooDeep(limit: Int, at: Int): EncodeException =
+    new EncodeException(s"the message nests deeper than the limit of $limit levels at byte $at")
 
   /** body, an error from body said to be met at `where`: what generated code reads and writes each field in. */
   inline def at[A](where: String)(inline body: A): A =

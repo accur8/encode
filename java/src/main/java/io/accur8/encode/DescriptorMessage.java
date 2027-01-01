@@ -53,7 +53,8 @@ public final class DescriptorMessage {
       named("Descriptor"));
 
   /** The Schema of the type Descriptor. */
-  public static final Schema SCHEMA = Schema.compile(OF_DESCRIPTOR);
+  // Under the default and not the shared context's setting: a program that sets a low one still reads descriptors.
+  public static final Schema SCHEMA = Schema.compile(OF_DESCRIPTOR, MarshalConfig.DEFAULT_MAX_SCHEMA_TEXT, 0);
 
   // The enums Shape and Type of the type Descriptor, each case's name at the case's index in the msgpack form.
   private static final List<String> SHAPE_CASES = sorted(List.of("Record", "Enum", "Over"));
@@ -65,12 +66,12 @@ public final class DescriptorMessage {
 
   /** A Descriptor from the JSON form. */
   public static Descriptor readJson(byte[] text) {
-    return descriptorOf(SCHEMA.decodeJson(text));
+    return descriptorOf(SCHEMA.decodeJson(text, false, Schema.MAX_DESCRIPTOR_DEPTH));
   }
 
   /** A Descriptor from the msgpack form. */
   public static Descriptor read(byte[] b) {
-    return descriptorOf(SCHEMA.decode(b));
+    return descriptorOf(SCHEMA.decode(b, Schema.MAX_DESCRIPTOR_DEPTH));
   }
 
   /** The Descriptor in the JSON form. */

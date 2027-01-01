@@ -50,73 +50,89 @@ private[encode] object Values {
 
   // --- JSON ---
 
-  def readJson(n: Node, r: JsonReader): Any = n.kind match {
-    case Node.Prim =>
-      n.prim match {
-        case Type.Str => r.str()
-        case Type.Int => r.int()
-        case Type.Num => r.num()
-        case Type.Bool => r.bool()
-        case Type.Bytes => r.bytes()
-        case Type.Timestamp => r.timestamp()
-        case Type.Duration => r.duration()
-        case Type.Date => r.date()
-        case Type.Time => r.time()
-        case Type.Money => r.money()
-        case _ => r.json()
-      }
-    case Node.Nullable => if (r.nul()) null else readJson(n.elem, r)
-    case Node.List =>
-      r.arrayOpen()
-      val list = Vector.newBuilder[Any]
-      var count = 0
-      while (r.arrayMore(count == 0)) {
-        list += (try readJson(n.elem, r) catch { case e: EncodeException => throw e.at(s"[$count]") })
-        count += 1
-      }
-      list.result()
-    case Node.Map =>
-      r.mapOpen()
-      val entries = Vector.newBuilder[Entry]
-      var first = true
-      while (r.mapMore(first)) {
-        first = false
-        val key = readJson(n.key, r)
-        r.pairValue()
-        val value = try readJson(n.elem, r) catch { case e: EncodeException => throw e.at(s"[$key]") }
-        r.pairEnd()
-        entries += Entry(key, value)
-      }
-      entries.result()
-    case Node.Record => readJsonRecord(n, r, caseFields = false)
-    case Node.Enum =>
-      if (!n.anyFields) CaseValue(r.caseOf(n.caseNames, n.name))
-      else {
-        val tag = r.caseTag(n.caseNames, n.name)
-        val bare = tag >= 0
-        val i = if (bare) tag else -1 - tag
-        val record = n.caseRecords(i)
-        if (record == null) {
-          if (!bare) r.skip()
-          CaseValue(i)
-        } else if (bare) throw new EncodeException(s"${record.name}: the case has fields, and the text has the case with none")
-        else CaseValue(i, readJsonRecord(record, r, caseFields = true))
-      }
-    case _ =>
-      if (n.nullable && r.nul()) null
-      else {
-        val i = r.tag(n.memberNames, n.name)
-        val v = try readJson(n.members(i), r) catch { case e: EncodeException => throw e.at(n.name) }
-        r.tagEnd()
-        MemberValue(i, v)
-      }
+  // readJson is on the thread's stack for each level of a message, with room for all its locals: so a method for each
+  // kind, and a T? (which is of no T? itself) is no call more.
+  def readJson(t: Node, r: JsonReader): Any = {
+    val n = if (t.kind == Node.Nullable) t.elem else t
+    if ((n ne t) && r.nul()) null
+    else n.kind match {
+      case Node.Prim =>
+        n.prim match {
+          case Type.Str => r.str()
+          case Type.Int => r.int()
+          case Type.Num => r.num()
+          case Type.Bool => r.bool()
+          case Type.Bytes => r.bytes()
+          case Type.Timestamp => r.timestamp()
+          case Type.Duration => r.duration()
+          case Type.Date => r.date()
+          case Type.Time => r.time()
+          case Type.Money => r.money()
+          case _ => r.json()
+        }
+      case Node.List => readJsonList(n, r)
+      case Node.Map => readJsonMap(n, r)
+      case Node.Record => readJsonRecord(n, r, caseFields = false)
+      case Node.Enum => readJsonEnum(n, r)
+      case _ => readJsonUnion(n, r)
+    }
   }
+
+  private def readJsonList(n: Node, r: JsonReader): Any = {
+    r.arrayOpen()
+    val list = Vector.newBuilder[Any]
+    var count = 0
+    while (r.arrayMore(count == 0)) {
+      list += (try readJson(n.elem, r) catch { case e: EncodeException => throw e.at(s"[$count]") })
+      count += 1
+    }
+    list.result()
+  }
+
+  private def readJsonMap(n: Node, r: JsonReader): Any = {
+    r.mapOpen()
+    val entries = Vector.newBuilder[Entry]
+    var first = true
+    while (r.mapMore(first)) {
+      first = false
+      val key = readJson(n.key, r)
+      r.pairValue()
+      val value = try readJson(n.elem, r) catch { case e: EncodeException => throw e.at(s"[$key]") }
+      r.pairEnd()
+      entries += Entry(key, value)
+    }
+    entries.result()
+  }
+
+  private def readJsonEnum(n: Node, r: JsonReader): Any =
+    if (!n.anyFields) CaseValue(r.caseOf(n.caseNames, n.name))
+    else {
+      val tag = r.caseTag(n.caseNames, n.name)
+      val bare = tag >= 0
+      val i = if (bare) tag else -1 - tag
+      val record = n.caseRecords(i)
+      if (record == null) {
+        if (!bare) r.skip()
+        CaseValue(i)
+      } else if (bare) throw new EncodeException(s"${record.name}: the case has fields, and the text has the case with none")
+      else CaseValue(i, readJsonRecord(record, r, caseFields = true))
+    }
+
+  private def readJsonUnion(n: Node, r: JsonReader): Any =
+    if (n.nullable && r.nul()) null
+    else {
+      val i = r.tag(n.memberNames, n.name)
+      val v = try readJson(n.members(i), r) catch { case e: EncodeException => throw e.at(n.name) }
+      r.tagEnd()
+      MemberValue(i, v)
+    }
 
   /** Reads an object as the record's fields. caseFields: the object is an enum's case, whose member "case" is
     * not a field.
     */
   private def readJsonRecord(n: Node, r: JsonReader, caseFields: Boolean): Record = {
     try r.objectOpen() catch { case e: EncodeException => throw e.at(n.name) }
+    if (r.room != null) r.room.take(n.fields.length, r.openContainers)
     val values = new Array[Any](n.fields.length)
     val seen = new Array[Boolean](n.fields.length)
     var first = true
@@ -136,17 +152,26 @@ private[encode] object Values {
           values(i) = try readJson(f.tpe, r) catch { case e: EncodeException => throw e.at(n.name + "." + f.name) }
       }
     }
+    fill(n, r, values, seen)
+    Record(values.toVector)
+  }
+
+  /** Gives each field the object did not have its default, or null. */
+  private def fill(n: Node, r: JsonReader, values: Array[Any], seen: Array[Boolean]): Unit = {
     var i = 0
     while (i < n.fields.length) {
       if (!seen(i)) {
         val f = n.fields(i)
-        if (f.hasDefault) values(i) = f.default
+        if (f.hasDefault) {
+          // the object has been closed, and was one level more
+          if (r.room != null) r.room.take(f.defaultSize, r.openContainers + 1 + f.defaultDepth)
+          values(i) = f.default
+        }
         else if (!(f.tpe.kind == Node.Nullable || (f.tpe.kind == Node.Union && f.tpe.nullable)))
           throw new EncodeException(s"${n.name}.${f.name}: the field is missing and has no default")
       }
       i += 1
     }
-    Record(values.toVector)
   }
 
   def writeJson(n: Node, w: JsonWriter, v: Any): Unit = n.kind match {

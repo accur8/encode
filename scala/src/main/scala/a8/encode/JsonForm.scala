@@ -126,8 +126,22 @@ object JsonWriter {
   * A name the record does not have is refused, the name and the record's fields in the error, unless
   * passUnknown is set: for a server that takes requests written for a later model than its own.
   */
-final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
+final class JsonReader private[encode] (b: Array[Byte], val passUnknown: Boolean, limit: Int) {
+
+  /** A reader held to the shared context's maxDepth. */
+  def this(b: Array[Byte], passUnknown: Boolean = false) = this(b, passUnknown, MarshalContext.shared.maxDepth)
+
+  /** What the defaults of a schema may still come to, while the reader reads one of them (Schema.Compiler); null for the
+    * reader of a message.
+    */
+  private[encode] var room: DefaultsRoom = null
+
   private var i = 0
+  // how many arrays and objects are open, of which there may be limit (MarshalConfig.maxDepth)
+  private var depth = 0
+  /** How many arrays and objects are open. */
+  private[encode] def openContainers: Int = depth
+
   // the last name nextKey read: the bytes between the name's quotes, and whether a backslash is among them
   private var keyFrom = 0
   private var keyTo = 0
@@ -169,6 +183,18 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
     space()
     if (i < b.length && b(i) == c) i += 1 else throw not(wanted)
   }
+
+  /** Reads the opening of an array or an object, after any space. One past the limit is refused and not read. */
+  private def open(c: Char, wanted: String): Unit = {
+    space()
+    if (i >= b.length || b(i) != c) throw not(wanted)
+    if (depth >= limit) throw Encode.tooDeep(limit, i)
+    i += 1
+    depth += 1
+  }
+
+  /** Reads the close of an array or an object, after any space. */
+  private def close(c: Char, wanted: String): Unit = { punct(c, wanted); depth -= 1 }
 
   /** Reads a null when a null is next, and says whether one was. */
   def nul(): Boolean = { space(); word("null") }
@@ -316,46 +342,49 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   def json(): Json = {
     space()
     val start = i
-    skip()
+    skip(Int.MaxValue) // the inside of a Json is not the message's nesting
     Json(new String(b, start, i - start, StandardCharsets.UTF_8))
   }
 
   /** Reads past one value of any kind: the value of a field the record does not have. The value is held to
-    * JSON's grammar, so text that is not JSON is refused wherever in a message the text is.
+    * JSON's grammar, so text that is not JSON is refused wherever in a message the text is, and to the limit on how
+    * deep the message nests.
     */
-  def skip(): Unit = {
+  def skip(): Unit = skip(limit)
+
+  private def skip(limit: Int): Unit = {
     space()
     if (i >= b.length) throw not("a value")
     val start = i
-    val end = Prims.jsonEnd(b, i, b.length)
+    val end = Prims.jsonEnd(b, i, b.length, limit - depth)
     if (end < 0) {
-      span()
+      span(limit)
       throw new EncodeException(s"the value at byte $start is not JSON")
     }
     i = end
   }
 
-  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, for
-    * skip's error to say, as the Go library's reader says.
+  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, or
+    * nests past the limit, for skip's error to say, as the Go library's reader says.
     */
-  private def span(): Unit = {
-    var depth = 0
+  private def span(limit: Int): Unit = {
+    var inside = 0
     while (true) {
       space()
       if (i >= b.length) throw not("a value")
       val c = b(i)
-      if (c == '{' || c == '[') { depth += 1; i += 1 }
-      else if (c == '}' || c == ']') { if (depth == 0) throw not("a value"); depth -= 1; i += 1 }
-      else if (c == ',' || c == ':') { if (depth == 0) throw not("a value"); i += 1 }
+      if (c == '{' || c == '[') { if (depth + inside >= limit) throw Encode.tooDeep(limit, i); inside += 1; i += 1 }
+      else if (c == '}' || c == ']') { if (inside == 0) throw not("a value"); inside -= 1; i += 1 }
+      else if (c == ',' || c == ':') { if (inside == 0) throw not("a value"); i += 1 }
       else if (c == '"') text("a string")
       else if (c == '-' || (c >= '0' && c <= '9')) number()
       else if (!word("true") && !word("false") && !word("null")) throw not("a value")
-      if (depth == 0) return
+      if (inside == 0) return
     }
   }
 
   /** The opening of an array. arrayMore is next, before each value. */
-  def arrayOpen(): Unit = punct('[', "an array")
+  def arrayOpen(): Unit = open('[', "an array")
 
   /** Whether the array has another value, reading up to that value: the comma before it, or the array's close
     * when there is none. first: whether the value would be the array's first.
@@ -364,7 +393,7 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
 
   private def more(first: Boolean, closing: Char, wanted: String): Boolean = {
     space()
-    if (i < b.length && b(i) == closing) { i += 1; return false }
+    if (i < b.length && b(i) == closing) { i += 1; depth -= 1; return false }
     if (!first) {
       if (i >= b.length || b(i) != ',') throw not("a comma or " + closing)
       i += 1
@@ -374,23 +403,23 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   }
 
   /** The opening of a Map: a list of [key, value] pairs. mapMore is next. */
-  def mapOpen(): Unit = punct('[', "a Map, which is a list of [key, value] pairs")
+  def mapOpen(): Unit = open('[', "a Map, which is a list of [key, value] pairs")
 
   /** Whether the Map has another pair, reading up to that pair's key. The key is next, then pairValue, the value
     * and pairEnd.
     */
   def mapMore(first: Boolean): Boolean =
     if (!more(first, ']', "a [key, value] pair or the end of the Map")) false
-    else { punct('[', "a [key, value] pair"); true }
+    else { open('[', "a [key, value] pair"); true }
 
   /** Reads from a pair's key up to the pair's value. */
   def pairValue(): Unit = punct(',', "a comma and the pair's value")
 
   /** The close of a pair. */
-  def pairEnd(): Unit = punct(']', "the end of the pair: a key and a value")
+  def pairEnd(): Unit = close(']', "the end of the pair: a key and a value")
 
   /** The opening of an object. key is next, before each value. */
-  def objectOpen(): Unit = punct('{', "an object")
+  def objectOpen(): Unit = open('{', "an object")
 
   /** The next member's name and the colon; null at the object's close. */
   private def name(first: Boolean): String = {
@@ -481,14 +510,14 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
     */
   def tag(names: IndexedSeq[String], name: String): Int = {
     val member =
-      try { punct('{', "an object with one name, a member of " + name); this.name(true) }
+      try { open('{', "an object with one name, a member of " + name); this.name(true) }
       catch { case e: EncodeException => throw e.at(name) }
     if (member == null) throw new EncodeException(s"$name: expected an object with one name, a member of $name, and found an empty object")
     JsonReader.nameIndex(member, names, name, "a member")
   }
 
   /** The close of what tag opened. */
-  def tagEnd(): Unit = punct('}', "the end of the object: one name and its value")
+  def tagEnd(): Unit = close('}', "the end of the object: one name and its value")
 
   /** Which case of the enum `name`, an enum with a case that has fields, is next:
     *
@@ -503,8 +532,10 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
   def caseTag(names: IndexedSeq[String], name: String): Int = {
     space()
     if (i >= b.length || b(i) != '{') return index(names, name, "a case")
+    if (depth >= limit) throw Encode.tooDeep(limit, i).at(name)
     val open = i
     i += 1
+    depth += 1
     var first = true
     while (true) {
       val member = try this.name(first) catch { case e: EncodeException => throw e.at(name) }
@@ -514,9 +545,11 @@ final class JsonReader(b: Array[Byte], val passUnknown: Boolean = false) {
       if (member.equalsIgnoreCase("case")) {
         val found = index(names, name, "a case")
         i = open
+        depth -= 1
         return -1 - found
       }
-      try skip() catch { case e: EncodeException => throw e.at(name) }
+      // With no limit: what is passed over is read again as what it is, and may be a Json, whose inside has none.
+      try skip(Int.MaxValue) catch { case e: EncodeException => throw e.at(name) }
     }
     0
   }

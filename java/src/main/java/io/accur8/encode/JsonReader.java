@@ -26,14 +26,32 @@ public final class JsonReader {
   private int keyFrom = 0;
   private int keyTo = 0;
   private boolean keyEscaped = false;
+  // how many arrays and objects are open, and how many may be (MarshalConfig.maxDepth)
+  private int depth = 0;
+  private final int limit;
 
+  /** How many arrays and objects are open. */
+  int openContainers() {
+    return depth;
+  }
+
+  /** What the defaults of a schema may still come to, while the reader reads one (Compiler); null: it reads a message. */
+  DefaultsRoom room;
+
+  /** A reader held to the shared context's maxDepth, which refuses a name a record does not have. */
   public JsonReader(byte[] b) {
     this(b, false);
   }
 
+  /** A reader held to the shared context's maxDepth. */
   public JsonReader(byte[] b, boolean passUnknown) {
+    this(b, passUnknown, MarshalContext.SHARED.maxDepth());
+  }
+
+  JsonReader(byte[] b, boolean passUnknown, int limit) {
     this.b = b;
     this.passUnknown = passUnknown;
+    this.limit = limit;
   }
 
   public boolean passUnknown() {
@@ -85,6 +103,21 @@ public final class JsonReader {
     space();
     if (i >= b.length || b[i] != c) throw not(wanted);
     i++;
+  }
+
+  /** Reads the opening of an array or an object, after any space. One past the limit is refused and not read. */
+  private void open(char c, String wanted) {
+    space();
+    if (i >= b.length || b[i] != c) throw not(wanted);
+    if (depth >= limit) throw Reader.tooDeep(limit, i);
+    i++;
+    depth++;
+  }
+
+  /** Reads the close of an array or an object, after any space. */
+  private void close(char c, String wanted) {
+    punct(c, wanted);
+    depth--;
   }
 
   /** Reads a null when a null is next, and says whether one was. */
@@ -260,55 +293,61 @@ public final class JsonReader {
   public Json json() {
     space();
     int start = i;
-    skip();
+    skip(Integer.MAX_VALUE); // the inside of a Json is not the message's nesting
     return new Json(new String(b, start, i - start, StandardCharsets.UTF_8));
   }
 
   /**
    * Reads past one value of any kind: the value of a field the record does not have. The value is held to JSON's
-   * grammar, so text that is not JSON is refused wherever in a message the text is.
+   * grammar, so text that is not JSON is refused wherever in a message the text is, and to the limit on how deep the
+   * message nests.
    */
   public void skip() {
+    skip(limit);
+  }
+
+  private void skip(int limit) {
     space();
     if (i >= b.length) throw not("a value");
     int start = i;
-    int end = Prims.jsonEnd(b, i, b.length);
+    int end = Prims.jsonEnd(b, i, b.length, limit - depth);
     if (end < 0) {
-      span();
+      span(limit);
       throw new EncodeException("the value at byte " + start + " is not JSON");
     }
     i = end;
   }
 
   /**
-   * Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, for skip's
-   * error to say, as the Go library's reader says.
+   * Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, or nests
+   * past the limit, for skip's error to say, as the Go library's reader says.
    */
-  private void span() {
-    int depth = 0;
+  private void span(int limit) {
+    int inside = 0;
     do {
       space();
       if (i >= b.length) throw not("a value");
       byte c = b[i];
       if (c == '{' || c == '[') {
-        depth++;
+        if (depth + inside >= limit) throw Reader.tooDeep(limit, i);
+        inside++;
         i++;
       } else if (c == '}' || c == ']') {
-        if (depth == 0) throw not("a value");
-        depth--;
+        if (inside == 0) throw not("a value");
+        inside--;
         i++;
       } else if (c == ',' || c == ':') {
-        if (depth == 0) throw not("a value");
+        if (inside == 0) throw not("a value");
         i++;
       } else if (c == '"') text("a string");
       else if (c == '-' || isDigit(c)) number();
       else if (!word("true") && !word("false") && !word("null")) throw not("a value");
-    } while (depth != 0);
+    } while (inside != 0);
   }
 
   /** The opening of an array. arrayMore is next, before each value. */
   public void arrayOpen() {
-    punct('[', "an array");
+    open('[', "an array");
   }
 
   /**
@@ -323,6 +362,7 @@ public final class JsonReader {
     space();
     if (i < b.length && b[i] == closing) {
       i++;
+      depth--;
       return false;
     }
     if (!first) {
@@ -335,7 +375,7 @@ public final class JsonReader {
 
   /** The opening of a Map: a list of [key, value] pairs. mapMore is next. */
   public void mapOpen() {
-    punct('[', "a Map, which is a list of [key, value] pairs");
+    open('[', "a Map, which is a list of [key, value] pairs");
   }
 
   /**
@@ -344,7 +384,7 @@ public final class JsonReader {
    */
   public boolean mapMore(boolean first) {
     if (!more(first, ']', "a [key, value] pair or the end of the Map")) return false;
-    punct('[', "a [key, value] pair");
+    open('[', "a [key, value] pair");
     return true;
   }
 
@@ -355,12 +395,12 @@ public final class JsonReader {
 
   /** The close of a pair. */
   public void pairEnd() {
-    punct(']', "the end of the pair: a key and a value");
+    close(']', "the end of the pair: a key and a value");
   }
 
   /** The opening of an object. nextKey is next, before each value. */
   public void objectOpen() {
-    punct('{', "an object");
+    open('{', "an object");
   }
 
   /** The next member's name and the colon; null at the object's close. */
@@ -465,7 +505,7 @@ public final class JsonReader {
   public int tag(List<String> names, String name) {
     String member;
     try {
-      punct('{', "an object with one name, a member of " + name);
+      open('{', "an object with one name, a member of " + name);
       member = memberName(true);
     } catch (EncodeException e) {
       throw e.at(name);
@@ -476,7 +516,7 @@ public final class JsonReader {
 
   /** The close of what tag opened. */
   public void tagEnd() {
-    punct('}', "the end of the object: one name and its value");
+    close('}', "the end of the object: one name and its value");
   }
 
   /**
@@ -494,8 +534,10 @@ public final class JsonReader {
   public int caseTag(List<String> names, String name) {
     space();
     if (i >= b.length || b[i] != '{') return index(names, name, "a case");
+    if (depth >= limit) throw Reader.tooDeep(limit, i).at(name);
     int open = i;
     i++;
+    depth++;
     boolean found;
     try {
       found = caseMember();
@@ -507,6 +549,7 @@ public final class JsonReader {
           + " (" + String.join(", ", names) + ")");
     int at = index(names, name, "a case");
     i = open;
+    depth--;
     return -1 - at;
   }
 
@@ -514,7 +557,8 @@ public final class JsonReader {
   private boolean caseMember() {
     for (String member = memberName(true); member != null; member = memberName(false)) {
       if (member.equalsIgnoreCase("case")) return true;
-      skip();
+      // With no limit: what is passed over is read again as what it is, and may be a Json, whose inside has none.
+      skip(Integer.MAX_VALUE);
     }
     return false;
   }

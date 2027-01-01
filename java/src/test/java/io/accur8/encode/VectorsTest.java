@@ -24,7 +24,12 @@ class VectorsTest {
               new Field("hash", Type.STR, "\"\""), new Field("values", new Type.List(new Type.Named("Held")), "[]"),
               new Field("refused", new Type.List(new Type.Named("Refused")), "[]"),
               // refusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else
-              new Field("refusedDescriptor", Type.nullable(Type.STR)))),
+              new Field("refusedDescriptor", Type.nullable(Type.STR)),
+              new Field("deep", new Type.List(new Type.Named("Deep")), "[]"))),
+          new Declared("Deep", new RecordShape(
+              new Field("about", Type.STR), new Field("json", PARTS), new Field("msgpack", PARTS), new Field("reads", PARTS),
+              new Field("refused", Type.nullable(Type.STR)))),
+          PART, PARTS_LIST,
           new Declared("Held", new RecordShape(
               new Field("json", Type.JSON), new Field("msgpack", Type.STR), new Field("reads", new Type.List(Type.JSON), "[]"))),
           new Declared("Refused", new RecordShape(
@@ -73,6 +78,26 @@ class VectorsTest {
       String error = assertThrows(EncodeException.class,
           () -> { if (packed != null) s.decode(unhex(input)); else s.decodeJson(utf8(input)); }, input).getMessage();
       assertTrue(error.startsWith(at), input + ": " + error + "; want an error at \"" + at + "\"");
+    }
+    for (var deep : records(group.get(7))) deep(s, deep);
+  }
+
+  /** A message that nests deep, or is wide: refused, or read from each form given and written in each. */
+  private static void deep(Schema s, List<Object> d) {
+    String about = (String) d.get(0);
+    String json = d.get(1) == null ? null : repeated(d.get(1));
+    String msgpack = d.get(2) == null ? null : repeated(d.get(2));
+    if (d.get(4) instanceof String refusal) {
+      refusedEnding(about, refusal, () -> { if (json != null) s.decodeJson(utf8(json)); else s.decode(unhex(msgpack)); });
+      return;
+    }
+    var values = new java.util.ArrayList<Object>();
+    if (json != null) values.add(s.decodeJson(utf8(json)));
+    if (d.get(3) != null) values.add(s.decodeJson(utf8(repeated(d.get(3)))));
+    if (msgpack != null) values.add(s.decode(unhex(msgpack)));
+    for (Object v : values) {
+      if (json != null) assertTrue(json.equals(text(s.encodeJson(v))), about + ": written in JSON otherwise");
+      if (msgpack != null) assertTrue(msgpack.equals(hex(s.encode(v))), about + ": written in msgpack otherwise");
     }
   }
 

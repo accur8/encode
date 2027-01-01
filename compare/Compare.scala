@@ -51,6 +51,8 @@ object Compare {
     }
     def pair(d: ujson.Value) = { val b = ujson.write(d).getBytes(UTF_8); (S.Schema.compile(S.DescriptorMessage.readJson(b)), J.Schema.compile(J.DescriptorMessage.readJson(b))) }
     def hexed(b: Array[Byte]) = b.map(x => f"${x & 0xff}%02x").mkString.getBytes
+    def unhex(text: String) = text.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
+    def repeated(parts: ujson.Value) = parts.arr.map(p => p("text").str * p.obj.get("times").fold(1)(_.num.toInt)).mkString
     def both(s: S.Schema, j: J.Schema, text: Array[Byte]): Unit = for (k <- 0 until rounds; pass <- Seq(false, true)) {
       val m = if (k == 0) text else mutate(text, true)
       same("json " + new String(m, UTF_8), run(hexed(s.encode(s.decodeJson(m, pass)))), run(hexed(j.encode(j.decodeJson(m, pass)))))
@@ -64,7 +66,13 @@ object Compare {
       for (v <- g.obj.get("values").toSeq.flatMap(_.arr)) {
         val text = ujson.write(v("json")).getBytes(UTF_8)
         both(s, j, text)
-        packed(s, j, v("msgpack").str.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray)
+        packed(s, j, unhex(v("msgpack").str))
+      }
+      // The messages that nest deep, whole: damage is for the short ones.
+      for (d <- g.obj.get("deep").toSeq.flatMap(_.arr); form <- Seq("json", "reads", "msgpack"); parts <- d.obj.get(form)) {
+        val text = repeated(parts)
+        if (form == "msgpack") same("deep msgpack " + d("about").str, run(s.encodeJson(s.decode(unhex(text)))), run(j.encodeJson(j.decode(unhex(text)))))
+        else same("deep json " + d("about").str, run(hexed(s.encode(s.decodeJson(text.getBytes(UTF_8))))), run(hexed(j.encode(j.decodeJson(text.getBytes(UTF_8))))))
       }
     }
     for (g <- groups(root.resolve("resolve"))) {
@@ -73,6 +81,8 @@ object Compare {
       same("pair back", run { S.Transcoder(rs, ws); Array.empty[Byte] }, run { new J.Transcoder(rj, wj); Array.empty[Byte] })
       if (g.obj.get("refused").forall(_.str.isEmpty)) {
         val (ts, tj) = (S.Transcoder(ws, rs), new J.Transcoder(wj, rj))
+        for (d <- g.obj.get("deep").toSeq.flatMap(_.arr); m = unhex(repeated(d("msgpack"))))
+          same("deep transcode " + d("about").str, run(hexed(ts.transcode(m))), run(hexed(tj.transcode(m))))
         for (v <- g.obj.get("messages").toSeq.flatMap(_.arr) ++ g.obj.get("refusedMessages").toSeq.flatMap(_.arr); w <- v.obj.get("writer") if !w.isNull) {
           val b = ws.encode(ws.decodeJson(ujson.write(w).getBytes(UTF_8)))
           for (k <- 0 until rounds) {
@@ -81,6 +91,24 @@ object Compare {
           }
         }
       }
+    }
+    // The descriptors and the pairs that are large by a rule (vectors/README.md): the same schema, or the same refusal.
+    def numbered(parts: ujson.Value) = parts.arr.map { p =>
+      p.obj.get("times").fold(p("text").str)(t => (0 until t.num.toInt).map(i => p("text").str.replace("{i+1}", s"${i + 1}").replace("{i}", s"$i")).mkString)
+    }.mkString.getBytes(UTF_8)
+    for (g <- groups(root.resolve("limits")); part <- Seq("descriptor", "writer", "reader"); parts <- g.obj.get(part)) {
+      val d = numbered(parts)
+      same(s"limits ${g("about").str}: $part",
+        run { val s = S.Schema.compile(S.DescriptorMessage.readJson(d)); (s.canonicalText + s.hashHex).getBytes(UTF_8) },
+        run { val s = J.Schema.compile(J.DescriptorMessage.readJson(d)); (s.canonicalText + s.hashHex).getBytes(UTF_8) })
+    }
+    for (g <- groups(root.resolve("limits")); parts <- g.obj.get("writer")) {
+      val (w, r) = (numbered(parts), numbered(g("reader")))
+      def scala = S.Transcoder(S.Schema.compile(S.DescriptorMessage.readJson(w)), S.Schema.compile(S.DescriptorMessage.readJson(r)))
+      def java = new J.Transcoder(J.Schema.compile(J.DescriptorMessage.readJson(w)), J.Schema.compile(J.DescriptorMessage.readJson(r)))
+      same(s"limits ${g("about").str}", run { scala; Array.empty[Byte] }, run { java; Array.empty[Byte] })
+      for (m <- g.obj.get("messages").toSeq.flatMap(_.arr); b = unhex(new String(numbered(m("msgpack")), UTF_8)))
+        same(s"limits message ${m("about").str}", run(hexed(scala.transcode(b))), run(hexed(java.transcode(b))))
     }
     println(s"$n compared, $okBoth read, $bad differ")
     if (bad > 0) sys.exit(1)

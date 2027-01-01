@@ -17,9 +17,11 @@
 // a field that was nullable for the writer and is not for the reader. What transcode refuses, at the message: a case
 // or a member the writer has and the reader does not, when the message holds one.
 
-import { Kind, Node, NodeField, Schema, canonicalText, node } from "./descriptor.js";
+import { sharedMaxDepth } from "./depth.js";
+import { Kind, Node, NodeField, Schema, node, outward } from "./descriptor.js";
 import { Reader, Writer, noCase } from "./msgpack.js";
-import { EncodeError, at } from "./prims.js";
+import { EncodeError, at, placed } from "./prims.js";
+import { DefaultsRoom, MAX_OPEN_TYPES, sharedMaxSchemaText, tooManyOpen, utf8Length } from "./schema_limits.js";
 import { write } from "./values.js";
 
 const enum P {
@@ -63,23 +65,51 @@ function nullable(n: Node): boolean {
   return n.kind === Kind.Nullable || (n.kind === Kind.Union && n.nullable);
 }
 
+/** How many steps two schemas may take to compare, for each byte their text may be long. A step is a type met or a byte of a
+ * name compared, and a part of the plan is PART_STEPS of them. Each pair of types is compared apart from the others, and
+ * two schemas that hold themselves can have as many pairs as the one's types times the other's.
+ */
+const PLAN_STEPS = 64;
+const PART_STEPS = 32;
+
+/** The writer's defaults that transcode puts in the place of nils may come to DEFAULTS_BYTES bytes in a message, and
+ * DEFAULTS_PER_BYTE more for each byte of the message: a nil is one byte, and a default as long as the schema's text may be.
+ */
+const DEFAULTS_BYTES = 1024 * 1024;
+const DEFAULTS_PER_BYTE = 16;
+
 export class Transcoder {
-  private readonly root?: Plan;
+  private root?: Plan;
+  /** @internal What the transcoder holds, in proportion: the sizes of the two schemas and of the plan. */
+  size: number;
 
   /** The plan that rewrites messages of the writer's schema into the reader's; an EncodeError for a pair it cannot
-   * rewrite.
+   * rewrite. What the two schemas may take to compare goes by the maxSchemaText of MarshalContext.shared.
    */
-  constructor(writer: Schema, reader: Schema) {
-    if (writer.hashHex !== reader.hashHex) this.root = new Planner().plan(writer.root, reader.root);
+  constructor(writer: Schema, reader: Schema);
+  /** @internal maxText: a context's maxSchemaText. */
+  constructor(writer: Schema, reader: Schema, maxText: number);
+  constructor(writer: Schema, reader: Schema, maxText = sharedMaxSchemaText()) {
+    this.size = writer.size + reader.size;
+    if (writer.hashHex === reader.hashHex) return;
+    const planner = new Planner(PLAN_STEPS * maxText);
+    this.root = planner.plan(writer.root, reader.root);
+    this.size += planner.parts * PART_STEPS;
   }
 
   /** One message of the writer's schema in the reader's. A message of two schemas with one hash is answered as it
    * is.
    */
   transcode(msg: Uint8Array): Uint8Array {
+    return this.transcodeWithin(msg, sharedMaxDepth());
+  }
+
+  /** @internal transcode, held to a context's maxDepth. */
+  transcodeWithin(msg: Uint8Array, limit: number): Uint8Array {
     if (this.root === undefined) return msg;
-    const r = new Reader(msg);
+    const r = Reader.within(msg, limit);
     const w = new Writer(msg.length + 16);
+    w.defaultsRoom = new DefaultsRoom(DEFAULTS_BYTES + DEFAULTS_PER_BYTE * msg.length, (most) => `the writer's defaults are longer than the limit of ${most} bytes in this message`);
     run(this.root, r, w);
     r.done();
     return w.toBytes();
@@ -88,16 +118,92 @@ export class Transcoder {
 
 class Planner {
   private readonly plans = new Map<Node, Map<Node, Plan>>();
-  private readonly texts = new Map<Node, string>();
+  private room: number; // the steps left
+  /** The plans, and the fields, the cases and the members in them. */
+  parts = 0;
+  private open = 0; // the plans being made, each inside the one before
+  // the records and enums open in the two types being compared, outermost first, and how many types are open there, those
+  // with no name too
+  private readonly openWriter: Node[] = [];
+  private readonly openReader: Node[] = [];
+  private comparing = 0;
 
-  /** A type's canonical text, standing alone: two types with one text are one on the wire. */
-  private text(n: Node): string {
-    let t = this.texts.get(n);
-    if (t === undefined) {
-      t = canonicalText(n, []);
-      this.texts.set(n, t);
+  /** limit: the steps the plan may take. */
+  constructor(private readonly limit: number) {
+    this.room = limit;
+  }
+
+  /** Whether two types have one canonical text, each standing alone: then they are one on the wire. Neither text is made,
+   * and the first difference ends the comparing, as no room for a step does.
+   */
+  private same(w: Node, r: Node): boolean {
+    this.room--;
+    if (this.room < 0 || w.kind !== r.kind) return false;
+    if (this.comparing === MAX_OPEN_TYPES) throw tooManyOpen();
+    this.comparing++;
+    const is = this.sameKind(w, r);
+    this.comparing--;
+    return is;
+  }
+
+  private sameKind(w: Node, r: Node): boolean {
+    switch (w.kind) {
+      case Kind.Prim:
+        return w.prim === r.prim;
+      case Kind.List:
+      case Kind.Nullable:
+        return this.same(w.elem!, r.elem!);
+      case Kind.Map:
+        return this.same(w.key!, r.key!) && this.same(w.elem!, r.elem!);
+      case Kind.Union:
+        if (w.nullable !== r.nullable || w.members.length !== r.members.length) return false;
+        for (let i = 0; i < w.members.length; i++) {
+          if (!this.sameName(w.memberNames[i]!.toLowerCase(), r.memberNames[i]!.toLowerCase()) || !this.same(w.members[i]!, r.members[i]!)) return false;
+        }
+        return true;
     }
-    return t;
+    const out = outward(this.openWriter, w);
+    const other = outward(this.openReader, r);
+    if (out >= 0 || other >= 0) return out === other;
+    this.openWriter.push(w);
+    this.openReader.push(r);
+    const is = w.kind === Kind.Record ? this.sameFields(w, r) : this.sameCases(w, r);
+    this.openWriter.pop();
+    this.openReader.pop();
+    return is;
+  }
+
+  private sameName(w: string, r: string): boolean {
+    this.room -= utf8Length(w);
+    return w === r;
+  }
+
+  private sameFields(w: Node, r: Node): boolean {
+    if (w.wire.length !== r.wire.length) return false;
+    for (let i = 0; i < w.wire.length; i++) {
+      const wf = w.fields[w.wire[i]!]!;
+      const rf = r.fields[r.wire[i]!]!;
+      if (wf.hasDefault !== rf.hasDefault || !this.sameName(wf.lower, rf.lower) || !this.same(wf.type, rf.type)) return false;
+    }
+    return true;
+  }
+
+  private sameCases(w: Node, r: Node): boolean {
+    if (w.caseNames.length !== r.caseNames.length) return false;
+    for (let i = 0; i < w.caseNames.length; i++) {
+      const wk = w.caseRecords[i];
+      const rk = r.caseRecords[i];
+      if ((wk === undefined) !== (rk === undefined) || !this.sameName(w.caseNames[i]!.toLowerCase(), r.caseNames[i]!.toLowerCase())) return false;
+      if (wk !== undefined && !this.sameFields(wk, rk!)) return false;
+    }
+    return true;
+  }
+
+  /** Counts a plan of so many parts, and refuses one there is no room for. */
+  private takes(n: number): void {
+    this.parts += n;
+    this.room -= n * PART_STEPS;
+    if (this.room < 0) throw new EncodeError(`the two schemas take more than the limit of ${this.limit} steps to compare`);
   }
 
   plan(w: Node, r: Node): Plan {
@@ -108,16 +214,17 @@ class Planner {
     }
     const held = byReader.get(r);
     if (held !== undefined) return held;
+    const is = this.same(w, r);
+    this.takes(1 + w.byLower.size + r.byLower.size + w.caseNames.length + r.caseNames.length + w.members.length + r.members.length);
+    // A plan is in the map before its parts are made, so a type that holds itself finds its own plan. A pair that is
+    // refused ends the Planner, so a plan half made is never used.
     const p: Plan = { kind: P.Copy, writer: w, reader: r, fields: [], writerFields: 0, to: [], cases: [], members: [] };
     byReader.set(r, p);
-    if (this.text(w) !== this.text(r)) {
-      // A plan is in the map before its parts are made, so a type that holds itself finds its own plan.
-      try {
-        this.fill(p, w, r);
-      } catch (e) {
-        byReader.delete(r);
-        throw e;
-      }
+    if (!is) {
+      if (this.open === MAX_OPEN_TYPES) throw tooManyOpen();
+      this.open++;
+      this.fill(p, w, r);
+      this.open--;
     }
     return p;
   }
@@ -199,6 +306,8 @@ class Planner {
     const byName = new Map(r.caseNames.map((name, i) => [name.toLowerCase(), i] as const));
     p.to = new Array<number>(w.caseNames.length).fill(-1);
     p.cases = new Array<Plan | undefined>(w.caseNames.length).fill(undefined);
+    // A case's fields are not a type of their own: the plan of them is not counted as open beside the enum's.
+    this.open--;
     w.caseNames.forEach((name, i) => {
       const j = byName.get(name.toLowerCase());
       if (j === undefined) return;
@@ -208,6 +317,7 @@ class Planner {
       // A writer's case with no fields: each of the reader's fields is given its default or null.
       p.cases[i] = this.plan(w.caseRecords[i] ?? node(Kind.Record, `${w.name}.${name}`), rk);
     });
+    this.open++;
   }
 
   private fillUnion(p: Plan, w: Node, r: Node): void {
@@ -224,73 +334,102 @@ class Planner {
   }
 }
 
-/** Reads one value of the writer's type from r and writes the reader's form of the value to w. */
+/** Reads one value of the writer's type from r and writes the reader's form of the value to w.
+ *
+ * run calls itself for each level of a message: where it does, the place of an error is said in a catch and not with
+ * `at`, whose two calls would stand on the call stack at every level.
+ */
 function run(p: Plan, r: Reader, w: Writer): void {
+  while (p.kind === P.Nullable) {
+    if (r.nil()) return w.nil();
+    p = p.elem!;
+  }
   switch (p.kind) {
-    case P.Copy: {
-      const start = r.i;
-      at(describe(p.writer), () => r.skip());
-      w.raw(r.b.subarray(start, r.i));
-      return;
-    }
-    case P.Nullable:
-      if (r.nil()) w.nil();
-      else run(p.elem!, r, w);
-      return;
-    case P.List: {
-      const count = at(describe(p.writer), () => r.arrayLen());
-      w.arrayLen(count);
-      for (let k = 0; k < count; k++) at(`[${k}]`, () => run(p.elem!, r, w));
-      return;
-    }
-    case P.Map: {
-      const count = at(describe(p.writer), () => r.mapLen());
-      w.mapLen(count);
-      for (let k = 0; k < count; k++) {
-        const start = r.i;
-        r.skip();
-        w.raw(r.b.subarray(start, r.i));
-        at(`[${k}]`, () => run(p.elem!, r, w));
-      }
-      return;
-    }
+    case P.List:
+      return runList(p, r, w);
+    case P.Map:
+      return runMap(p, r, w);
     case P.Record:
       return runRecord(p, r, w);
     case P.Enum:
       return runEnum(p, r, w);
     case P.Union:
       return runUnion(p, r, w);
+    default:
+      at(describe(p.writer), () => copy(r, w));
+  }
+}
+
+/** Reads past one value and writes its bytes as they are. */
+function copy(r: Reader, w: Writer): void {
+  const start = r.i;
+  r.skip();
+  w.raw(r.b.subarray(start, r.i));
+}
+
+function runList(p: Plan, r: Reader, w: Writer): void {
+  const count = at(describe(p.writer), () => r.arrayLen());
+  w.arrayLen(count);
+  for (let k = 0; k < count; k++) {
+    try {
+      run(p.elem!, r, w);
+    } catch (e) {
+      throw placed(e, `[${k}]`);
+    }
+  }
+}
+
+function runMap(p: Plan, r: Reader, w: Writer): void {
+  const count = at(describe(p.writer), () => r.mapLen());
+  w.mapLen(count);
+  for (let k = 0; k < count; k++) {
+    copy(r, w);
+    try {
+      run(p.elem!, r, w);
+    } catch (e) {
+      throw placed(e, `[${k}]`);
+    }
   }
 }
 
 function runRecord(p: Plan, r: Reader, w: Writer): void {
   r.record(p.writerFields, p.writer.name);
-  // Where each of the writer's fields starts: the reader's order is not the writer's.
-  const starts: number[] = [];
-  for (let k = 0; k < p.writerFields; k++) {
-    starts.push(r.i);
-    at(`${p.writer.name}.${p.writer.fields[p.writer.wire[k]!]!.name}`, () => r.skip());
-  }
-  const end = r.i;
+  const depth = r.depth();
+  const starts = fieldStarts(p, r);
   w.arrayLen(p.fields.length);
   for (const f of p.fields) {
     if (f.from < 0) {
       w.nil();
       continue;
     }
-    const where = `${p.reader.name}.${f.readerField.name}`;
-    let field = new Reader(r.b);
-    field.i = starts[f.from]!;
-    if (f.writerField!.hasDefault && field.nil()) {
-      // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not be the
-      // reader's: the writer's default, in the writer's form, is rewritten in its place.
-      const d = new Writer();
-      at(where, () => write(f.writerField!.type, d, f.writerField!.default));
-      field = new Reader(d.toBytes());
+    try {
+      run(f.plan!, fieldReader(f, r, starts[f.from]!, depth, w), w);
+    } catch (e) {
+      throw placed(e, `${p.reader.name}.${f.readerField.name}`);
     }
-    at(where, () => run(f.plan!, field, w));
   }
-  r.i = end;
+}
+
+/** Where each of the writer's fields starts, which r reads past: the reader's order is not the writer's. */
+function fieldStarts(p: Plan, r: Reader): number[] {
+  const starts: number[] = [];
+  for (let k = 0; k < p.writerFields; k++) {
+    starts.push(r.i);
+    at(`${p.writer.name}.${p.writer.fields[p.writer.wire[k]!]!.name}`, () => r.skip());
+  }
+  return starts;
+}
+
+/** A reader of its own at a field's place, as deep as the field is: r has read past the whole record. */
+function fieldReader(f: FieldPlan, r: Reader, start: number, depth: number, w: Writer): Reader {
+  const field = r.inner(r.b, start, depth);
+  if (!f.writerField!.hasDefault || !field.nil()) return field;
+  // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not be the
+  // reader's: the writer's default, in the writer's form, is rewritten in its place.
+  const d = new Writer();
+  write(f.writerField!.type, d, f.writerField!.default);
+  w.defaultsRoom!.take(d.length);
+  return r.inner(d.toBytes(), 0, depth);
 }
 
 function runEnum(p: Plan, r: Reader, w: Writer): void {
@@ -309,7 +448,7 @@ function runEnum(p: Plan, r: Reader, w: Writer): void {
   }
   w.arrayLen(2);
   w.int(j);
-  // A writer's case with no fields: an empty record stands for them.
+  // A writer's case with no fields: an empty record stands for them, which is not the message's and is no level of it.
   run(p.cases[i]!, tagged ? r : new Reader(new Uint8Array([0x90])), w);
 }
 
@@ -325,5 +464,9 @@ function runUnion(p: Plan, r: Reader, w: Writer): void {
   if (j < 0) throw new EncodeError(`${wn.name}: the writer's member ${wn.memberNames[i]} is not a member of the reader's ${p.reader.name}`);
   w.arrayLen(2);
   w.int(j);
-  at(wn.name, () => run(p.members[i]!, r, w));
+  try {
+    run(p.members[i]!, r, w);
+  } catch (e) {
+    throw placed(e, wn.name);
+  }
 }

@@ -69,8 +69,12 @@ public final class Codec<T> {
    * does not have the codec's schema hash.
    */
   public Schema compileDescriptor() {
+    return compileDescriptor(MarshalContext.SHARED.maxSchemaText());
+  }
+
+  Schema compileDescriptor(int maxText) {
     if (descriptor.isEmpty()) throw new EncodeException(name + ": the codec has no descriptor");
-    return Schema.compileDescriptorJson(descriptorBytes(), schema);
+    return Schema.compileDescriptorJson(descriptorBytes(), schema, maxText);
   }
 
   /** The descriptor as the bytes an RPC header's requestDescriptor or responseDescriptor carries. */
@@ -107,7 +111,11 @@ public final class Codec<T> {
 
   /** The one message b holds, with nothing after the message. */
   public T decode(byte[] b) {
-    var r = new Reader(b);
+    return decode(b, MarshalContext.SHARED.maxDepth());
+  }
+
+  T decode(byte[] b, int limit) {
+    var r = new Reader(b, limit);
     T m = read.apply(r);
     try {
       r.done();

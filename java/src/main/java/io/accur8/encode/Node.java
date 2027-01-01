@@ -64,6 +64,10 @@ final class Node {
     List<String> aliases = List.of();
     boolean hasDefault = false;
     Object defaultValue = null;
+    /** What the default takes of the room for the schema's defaults (Compiler). */
+    long defaultSize = 0;
+    /** How many levels deep the default nests, each record in it filled. */
+    int defaultDepth = 0;
 
     Field(String name, String lower, Node type) {
       this.name = name;

@@ -9,14 +9,81 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.Arrays;
 
-/** Reads the values of one message in the msgpack form, in the order the message's schema has them. */
+/**
+ * Reads the values of one message in the msgpack form, in the order the message's schema has them.
+ *
+ * <p>The reader counts the arrays and maps that are open, by the values each has left, and refuses one that opens past
+ * the limit (MarshalConfig.maxDepth): the code that calls a Reader calls itself for each level of a type that holds
+ * itself.
+ */
 public final class Reader {
   final byte[] b;
   // where the next value starts: a transcoder reads and copies by position (Transcoder)
   int i = 0;
+  // The values not read yet of the innermost container. A value read takes one from left and does nothing else, so left
+  // goes below zero when the container has ended and values after it have been read: each of those is the container's
+  // around it, and open puts that right before the next container opens.
+  private int left = 0;
+  // How many containers are open, and how many may be; base is those of depth that were open around this reader when it
+  // was made (inner), which it does not close.
+  private int depth;
+  private final int base;
+  private final int limit;
+  // left of each container around the innermost, the outermost first
+  private int[] outer = new int[8];
 
+  /** A reader held to the shared context's maxDepth. */
   public Reader(byte[] b) {
+    this(b, MarshalContext.SHARED.maxDepth());
+  }
+
+  Reader(byte[] b, int limit) {
+    this(b, 0, limit, 0);
+  }
+
+  private Reader(byte[] b, int i, int limit, int base) {
     this.b = b;
+    this.i = i;
+    this.limit = limit;
+    this.base = base;
+    this.depth = base;
+  }
+
+  /** How many containers are open: right when one has just opened, and until a value is read. */
+  int depth() {
+    return depth;
+  }
+
+  /**
+   * A reader of {@code b} from {@code i} on, of a value that has {@code depth} containers open around it: they count
+   * toward the limit, and the reader does not close them.
+   */
+  Reader inner(byte[] b, int i, int depth) {
+    return new Reader(b, i, limit, depth);
+  }
+
+  /**
+   * Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One past
+   * the limit is refused, and the reader is left at its opening.
+   */
+  private void open(int n, int at) {
+    while (left <= 0 && depth > base) left += outer[--depth - base];
+    if (depth >= limit) {
+      i = at;
+      throw tooDeep(limit, at);
+    }
+    left--; // the container is a value of the one around it, which stays open however few that one has left
+    if (n == 0) return;
+    int k = depth - base;
+    if (k == outer.length) outer = Arrays.copyOf(outer, 2 * k);
+    outer[k] = left;
+    depth++;
+    left = n;
+  }
+
+  /** The error of an array, a map or an object that opens past the limit, in both forms. */
+  static EncodeException tooDeep(int limit, int at) {
+    return new EncodeException("the message nests deeper than the limit of " + limit + " levels at byte " + at);
   }
 
   /** What the next value on the wire is, for an error to say. */
@@ -68,6 +135,7 @@ public final class Reader {
   public boolean nil() {
     if (i < b.length && b[i] == (byte) 0xc0) {
       i++;
+      left--;
       return true;
     }
     return false;
@@ -78,6 +146,7 @@ public final class Reader {
       int c = b[i] & 0xff;
       if (c == 0xc2 || c == 0xc3) {
         i++;
+        left--;
         return c == 0xc3;
       }
     }
@@ -90,10 +159,12 @@ public final class Reader {
     int c = b[i] & 0xff;
     if (c < 0x80) {
       i++;
+      left--;
       return c;
     }
     if (c >= 0xe0) {
       i++;
+      left--;
       return (byte) c;
     }
     if (c < 0xcc || c > 0xd3) throw not("an integer");
@@ -104,6 +175,7 @@ public final class Reader {
     if (c <= 0xcf && u < 0)
       throw new EncodeException("the integer " + Long.toUnsignedString(u) + " at byte " + i + " is past the largest Int");
     i += 1 + size;
+    left--;
     if (c <= 0xcf) return u;
     return switch (size) {
       case 1 -> (byte) u;
@@ -125,6 +197,7 @@ public final class Reader {
     if (b.length - i < n) throw endsInside("a string of " + n + " bytes");
     String out = new String(b, i, n, StandardCharsets.UTF_8);
     i += n;
+    left--;
     return out;
   }
 
@@ -146,6 +219,7 @@ public final class Reader {
     int n = binLen();
     byte[] out = Arrays.copyOfRange(b, i, i + n);
     i += n;
+    left--;
     return out;
   }
 
@@ -154,6 +228,14 @@ public final class Reader {
    * reader never allocates for a count the message cannot back.
    */
   public int arrayLen() {
+    int at = i;
+    int n = arrayOpening();
+    open(n, at);
+    return n;
+  }
+
+  /** arrayLen, the array not counted: open is next. */
+  private int arrayOpening() {
     if (i >= b.length) throw not("an array");
     int c = b[i] & 0xff;
     if (!opensArray(c)) throw not("an array");
@@ -180,6 +262,7 @@ public final class Reader {
     if (i >= b.length) throw not("a map");
     int c = b[i] & 0xff;
     if (!opensMap(c)) throw not("a map");
+    int at = i;
     int n;
     if (c < 0x90) {
       i++;
@@ -187,6 +270,7 @@ public final class Reader {
     } else n = length(c == 0xde ? 2 : 4, "a map");
     if (n > (b.length - i) / 2)
       throw new EncodeException("a map of " + n + " entries at byte " + i + ", and the message has " + (b.length - i) + " bytes left");
+    open(2 * n, at);
     return n;
   }
 
@@ -214,20 +298,24 @@ public final class Reader {
 
   /**
    * Reads past one value of any type the msgpack form has. The values still to be read past are a count and not calls
-   * inside calls, so a value nested deep does not use the thread's stack.
+   * inside calls, so a value nested deep does not use the thread's stack. One that nests past the limit is refused, as by
+   * any read.
    */
   public void skip() {
-    for (long left = 1; left > 0; left--) {
+    for (long unread = 1; unread > 0; unread--) {
       if (i >= b.length) throw not("a value");
       int c = b[i] & 0xff;
-      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i++;
-      else if (c >= 0xcc && c <= 0xd3) integer();
+      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) {
+        i++;
+        left--;
+      } else if (c >= 0xcc && c <= 0xd3) integer();
       else if (opensStr(c)) str();
       else if (isBin()) {
         int n = binLen();
         i += n;
-      } else if (opensArray(c)) left += arrayLen();
-      else if (opensMap(c)) left += 2L * mapLen();
+        left--;
+      } else if (opensArray(c)) unread += arrayLen();
+      else if (opensMap(c)) unread += 2L * mapLen();
       else throw not("a value");
     }
   }
@@ -237,13 +325,17 @@ public final class Reader {
     if (i != b.length) throw new EncodeException((b.length - i) + " bytes follow the end of the message");
   }
 
-  /** arrayLen, whose error says what the array would be. */
+  /** arrayLen, whose error says what the array would be, but for the error of one past the limit. */
   private int arrayLenOf(String wanted) {
+    int at = i;
+    int n;
     try {
-      return arrayLen();
+      n = arrayOpening();
     } catch (EncodeException e) {
       throw not(wanted);
     }
+    open(n, at);
+    return n;
   }
 
   public BigDecimal num() {
@@ -267,6 +359,7 @@ public final class Reader {
             + "'s coefficient: a coefficient an int holds is written as an int, and a longer one in the fewest bytes");
       large = new BigInteger(b, i, n);
       i += n;
+      left--;
     } else small = integer();
     long scale = integer();
     if (scale > Integer.MAX_VALUE || scale < Integer.MIN_VALUE)
