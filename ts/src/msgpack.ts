@@ -286,6 +286,8 @@ export class Reader {
   private left = 0;
   // left of each container around the innermost, the outermost first
   private readonly outer: number[] = [];
+  // the sum of outer: with left, every value the message still owes
+  private held = 0;
   // how many containers are open around the reader, which it does not close (inner)
   private around = 0;
   private limit = sharedMaxDepth();
@@ -319,17 +321,27 @@ export class Reader {
   }
 
   /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One past
-   * the limit is refused, and the reader is left at its opening.
+   * the limit is refused, and the reader is left at its opening. So is one whose values, with those every container
+   * around it still has to come, are more than the bytes left: a value is a byte at the least. Each count alone is held
+   * to the bytes left before open, and would let lists inside lists each claim the same bytes.
    */
   private open(n: number, at: number): void {
     const outer = this.outer;
-    while (this.left <= 0 && outer.length > 0) this.left += outer.pop()!;
+    while (this.left <= 0 && outer.length > 0) {
+      const around = outer.pop()!;
+      this.left += around;
+      this.held -= around;
+    }
     if (this.around + outer.length >= this.limit) {
       this.i = at;
       throw tooDeep(this.limit, at);
     }
     this.left--; // the container is a value of the one around it, which stays open however few that one has left
     if (n === 0) return;
+    if (outer.length === 0) this.left = 0; // no container is open, and the values read before this one are owed to none
+    this.held += this.left;
+    const bytes = this.b.length - this.i;
+    if (this.held + n > bytes) throw new EncodeError(`${this.held + n} values are still to come at byte ${this.i}, and the message has ${bytes} bytes left`);
     outer.push(this.left);
     this.left = n;
   }

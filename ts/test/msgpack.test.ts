@@ -141,6 +141,6 @@ test("each value is read past to its end, and a value cut short or of no type is
     ["929101c1", "expected a value and found the msgpack byte 0xc1 at byte 3"],
     ["919301", "an array of 3 values at byte 2, and the message has 1 bytes left"],
     ["918201", "a map of 2 entries at byte 2, and the message has 1 bytes left"],
-    ["8191c0", "expected a value and found the end of the message at byte 3"],
+    ["8191c0", "2 values are still to come at byte 2, and the message has 1 bytes left"],
   ] as const) refused(text, want, () => new Reader(unhex(text)).skip());
 });

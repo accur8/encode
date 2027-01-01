@@ -146,6 +146,11 @@ ends agree on a message's fields and their order by the schema hash.
   a reader that holds the writer's text and its own maps the writer's index to its own by name.
 - Bytes after the end of the message are an error.
 - msgpack float, ext and the reserved byte 0xc1 are not part of the form.
+- A count the message cannot back is an error, before a reader makes anything of that size. A value is one byte at the
+  least, so at each opening the values of that array or map (two for a map's entry), and those every array and map open
+  around it still has to come, are together no more than the bytes left: `25 values are still to come at byte 6, and the
+  message has 24 bytes left`. A count that is past the bytes left by itself has an error of its own. What a reader makes
+  for the counts of a message is so many values as the message has bytes at the most, however its lists nest.
 - A message nests no deeper than the reader's *max depth* (section 11), 256 levels when nothing is set. A level is an
   array or a map that is open, an empty one too, so a `Num`, a `Money`, a union's member and an enum's case with fields
   are each a level, and the record of a case's fields is one more. A message as deep as the limit is read; an opening

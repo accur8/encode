@@ -146,6 +146,8 @@ final class Reader private (private[encode] val b: Array[Byte], private[encode] 
   private var open = base
   // left of each container around the innermost, the outermost first
   private var outer = new Array[Int](8)
+  // the sum of outer: with left, every value the message still owes
+  private var held = 0L
 
   /** How many containers are open: right when one has just opened, and until a value is read. */
   private[encode] def depth: Int = open
@@ -156,14 +158,19 @@ final class Reader private (private[encode] val b: Array[Byte], private[encode] 
   private[encode] def inner(b: Array[Byte], i: Int, depth: Int): Reader = new Reader(b, i, limit, depth)
 
   /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One
-    * past the limit is refused, and the reader is left at its opening.
+    * past the limit is refused, and the reader is left at its opening. So is one whose values, with those every
+    * container around it still has to come, are more than the bytes left: a value is a byte at the least. Each count
+    * alone is held to the bytes left before opened, and would let lists inside lists each claim the same bytes.
     */
   private def opened(n: Int, at: Int): Unit = {
-    while (left <= 0 && open > base) { open -= 1; left += outer(open - base) }
+    while (left <= 0 && open > base) { open -= 1; val around = outer(open - base); left += around; held -= around }
     if (open >= limit) { i = at; throw Encode.tooDeep(limit, at) }
     left -= 1 // the container is a value of the one around it, which stays open however few that one has left
     if (n > 0) {
       val k = open - base
+      if (k == 0) left = 0 // no container is open, and the values read before this one are owed to none
+      held += left
+      if (held + n > b.length - i) throw new EncodeException(s"${held + n} values are still to come at byte $i, and the message has ${b.length - i} bytes left")
       if (k == outer.length) outer = java.util.Arrays.copyOf(outer, 2 * k)
       outer(k) = left
       open += 1
