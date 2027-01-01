@@ -480,53 +480,49 @@ func (pl *plan) runUnion(rd *Reader, b []byte) ([]byte, error) {
 	return b, nil
 }
 
-// Skip reads past one value of any type the msgpack form has.
+// Skip reads past one value of any type the msgpack form has. The values still to be read past are a count and not
+// calls inside calls: a goroutine whose stack passes its limit ends the process, and nesting costs a sender a byte
+// a level.
 func (r *Reader) Skip() error {
-	if r.i >= len(r.b) {
-		return r.not("a value")
-	}
-	c := r.b[r.i]
-	switch {
-	case c < 0x80, c >= 0xe0, c == 0xc0, c == 0xc2, c == 0xc3:
-		r.i++
-		return nil
-	case c >= 0xcc && c <= 0xd3:
-		_, err := r.Int()
-		return err
-	case c&0xe0 == 0xa0, c >= 0xd9 && c <= 0xdb:
-		_, err := r.Str()
-		return err
-	case c >= 0xc4 && c <= 0xc6:
-		n, err := r.length(1<<(c-0xc4), "bytes")
-		if err != nil {
-			return err
+	for left := int64(1); left > 0; left-- {
+		if r.i >= len(r.b) {
+			return r.not("a value")
 		}
-		if _, ok := r.take(n); !ok {
-			return fmt.Errorf("the message ends inside %d bytes at byte %d", n, r.i)
-		}
-		return nil
-	case c&0xf0 == 0x90, c == 0xdc, c == 0xdd:
-		n, err := r.ArrayLen()
-		if err != nil {
-			return err
-		}
-		for i := 0; i < n; i++ {
-			if err := r.Skip(); err != nil {
+		c := r.b[r.i]
+		switch {
+		case c < 0x80, c >= 0xe0, c == 0xc0, c == 0xc2, c == 0xc3:
+			r.i++
+		case c >= 0xcc && c <= 0xd3:
+			if _, err := r.Int(); err != nil {
 				return err
 			}
-		}
-		return nil
-	case c&0xf0 == 0x80, c == 0xde, c == 0xdf:
-		n, err := r.MapLen()
-		if err != nil {
-			return err
-		}
-		for i := 0; i < 2*n; i++ {
-			if err := r.Skip(); err != nil {
+		case c&0xe0 == 0xa0, c >= 0xd9 && c <= 0xdb:
+			if _, err := r.Str(); err != nil {
 				return err
 			}
+		case c >= 0xc4 && c <= 0xc6:
+			n, err := r.length(1<<(c-0xc4), "bytes")
+			if err != nil {
+				return err
+			}
+			if _, ok := r.take(n); !ok {
+				return fmt.Errorf("the message ends inside %d bytes at byte %d", n, r.i)
+			}
+		case c&0xf0 == 0x90, c == 0xdc, c == 0xdd:
+			n, err := r.ArrayLen()
+			if err != nil {
+				return err
+			}
+			left += int64(n)
+		case c&0xf0 == 0x80, c == 0xde, c == 0xdf:
+			n, err := r.MapLen()
+			if err != nil {
+				return err
+			}
+			left += 2 * int64(n)
+		default:
+			return r.not("a value")
 		}
-		return nil
 	}
-	return r.not("a value")
+	return nil
 }

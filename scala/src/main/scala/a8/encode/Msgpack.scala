@@ -270,24 +270,26 @@ final class Reader(private[encode] val b: Array[Byte]) {
     if (n != fields) throw new EncodeException(s"$name: the record on the wire has $n fields and $name has $fields")
   }
 
-  /** Reads past one value of any type the msgpack form has. */
+  /** Reads past one value of any type the msgpack form has. The values still to be read past are a count and not
+    * calls inside calls, so a value nested deep does not use the thread's stack.
+    */
   def skip(): Unit = {
-    if (i >= b.length) throw not("a value")
-    val c = b(i) & 0xff
-    if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i += 1
-    else if (c >= 0xcc && c <= 0xd3) int()
-    else if ((c & 0xe0) == 0xa0 || (c >= 0xd9 && c <= 0xdb)) str()
-    else if (c >= 0xc4 && c <= 0xc6) {
-      val n = length(1 << (c - 0xc4), "bytes")
-      if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
-      i += n
-    } else if ((c & 0xf0) == 0x90 || c == 0xdc || c == 0xdd) {
-      var n = arrayLen()
-      while (n > 0) { skip(); n -= 1 }
-    } else if ((c & 0xf0) == 0x80 || c == 0xde || c == 0xdf) {
-      var n = mapLen() * 2
-      while (n > 0) { skip(); n -= 1 }
-    } else throw not("a value")
+    var left = 1L
+    while (left > 0) {
+      if (i >= b.length) throw not("a value")
+      val c = b(i) & 0xff
+      if (c < 0x80 || c >= 0xe0 || c == 0xc0 || c == 0xc2 || c == 0xc3) i += 1
+      else if (c >= 0xcc && c <= 0xd3) int()
+      else if ((c & 0xe0) == 0xa0 || (c >= 0xd9 && c <= 0xdb)) str()
+      else if (c >= 0xc4 && c <= 0xc6) {
+        val n = length(1 << (c - 0xc4), "bytes")
+        if (b.length - i < n) throw new EncodeException(s"the message ends inside $n bytes at byte $i")
+        i += n
+      } else if ((c & 0xf0) == 0x90 || c == 0xdc || c == 0xdd) left += arrayLen()
+      else if ((c & 0xf0) == 0x80 || c == 0xde || c == 0xdf) left += 2L * mapLen()
+      else throw not("a value")
+      left -= 1
+    }
   }
 
   /** An error when bytes follow the message. */
