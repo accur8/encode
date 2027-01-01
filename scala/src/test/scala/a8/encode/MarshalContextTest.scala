@@ -1,7 +1,7 @@
 package a8.encode
 
 import java.nio.charset.StandardCharsets
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.{CountDownLatch, FutureTask, TimeUnit}
 import scala.collection.mutable
 
 // The marshal context (spec section 11): a schema registered on first use, once; a writer's schema resolved, and
@@ -148,6 +148,21 @@ class MarshalContextTest extends munit.FunSuite {
 
     val e = intercept[EncodeException](new MarshalContext(MarshalConfig(resolver = Some(failing), waitForRegister = true)).writing(writer))
     assert(e.getMessage.contains("refused"), e.getMessage)
+  }
+
+  test("a registration that is interrupted is a failed one, which a later write tries again") {
+    val hold = new CountDownLatch(1)
+    val registry = new FakeRegistry(hold = Some(hold))
+    val m = new MarshalContext(MarshalConfig(resolver = Some(registry), waitForRegister = true, retryAfter = java.time.Duration.ZERO))
+    Thread.currentThread.interrupt()
+    // munit's intercept passes an InterruptedException on
+    assert(try { m.writing(writer); false } catch { case _: InterruptedException => true }, "the write was not interrupted")
+    hold.countDown()
+    // on a thread of its own: a registration left open holds the write for good
+    val later = new FutureTask[Unit](() => m.writing(writer))
+    Thread.ofVirtual().start(later)
+    later.get(5, TimeUnit.SECONDS)
+    assert(registry.kept.contains(writer.schema))
   }
 
   test("a resolver that does not answer within the timeout is a failure") {
