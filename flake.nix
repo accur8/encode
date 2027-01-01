@@ -1,5 +1,5 @@
 {
-  description = "Accur8 Encode: write and read the types of a checkpoint model in msgpack and JSON, in Go, Scala and TypeScript";
+  description = "Accur8 Encode: write and read the types of a checkpoint model in msgpack and JSON, in Go, Scala, Java and TypeScript";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
@@ -13,6 +13,10 @@
       devShells = forAllSystems (pkgs: rec {
         default = pkgs.mkShell {
           packages = [ pkgs.go_1_26 pkgs.gopls pkgs.protobuf pkgs.protoc-gen-go pkgs.jdk21 pkgs.sbt pkgs.nodejs_24 pkgs.python3 ];
+        };
+        # The Java library, which is for Java 25 and later: sbt runs on the JDK it compiles with.
+        java = pkgs.mkShell {
+          packages = [ pkgs.jdk25 (pkgs.sbt.override { jre = pkgs.jdk25; }) ];
         };
         # The TypeScript library's tests in Chromium, Firefox and WebKit (ts/browser/run.ts). playwright-core in
         # ts/package.json is held to the version of these browsers.
