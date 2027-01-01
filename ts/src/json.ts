@@ -12,6 +12,7 @@
 //   an enum's case   the case's name, or {"case": name, ...the case's fields} for a case with fields
 //   a union          {"the member's type": value}
 
+import type { DefaultsRoom } from "./schema_limits.js";
 import { sharedMaxDepth, tooDeep } from "./depth.js";
 import { EncodeError, Json, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, timestampMillis, timestampText, unbase64 } from "./prims.js";
 
@@ -212,6 +213,16 @@ export class JsonReader {
   // how many arrays and objects are open, and how many may be (MarshalConfig.maxDepth)
   private depth = 0;
   private limit = sharedMaxDepth();
+
+  /** @internal How many arrays and objects are open. */
+  get openContainers(): number {
+    return this.depth;
+  }
+
+  /** @internal What the defaults of a schema may still come to, while the reader reads one of them (compile); absent for
+   * the reader of a message.
+   */
+  room: DefaultsRoom | undefined = undefined;
 
   /** A reader held to the shared context's maxDepth. */
   constructor(private readonly s: string, readonly passUnknown = false) {}

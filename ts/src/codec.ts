@@ -4,9 +4,10 @@
 import { sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
-import { Schema, compile } from "./descriptor.js";
+import { Schema, compileWithin } from "./descriptor.js";
 import { readDescriptorJson } from "./descriptor_message.js";
 import { EncodeError, at } from "./prims.js";
+import { sharedMaxSchemaText, utf8Length } from "./schema_limits.js";
 
 export interface CodecParts<T> {
   /** The message's name in the model, for an error to say. The name is not on the wire. */
@@ -52,8 +53,13 @@ export class Codec<T> implements CodecParts<T> {
    * or does not have the codec's schema hash.
    */
   compileDescriptor(): Schema {
+    return this.compileDescriptorWithin(sharedMaxSchemaText());
+  }
+
+  /** @internal compileDescriptor, held to a context's maxSchemaText. */
+  compileDescriptorWithin(maxText: number): Schema {
     if (this.descriptor === "") throw new EncodeError(`${this.name}: the codec has no descriptor`);
-    return compileDescriptorJson(this.descriptor, this.schema);
+    return compileDescriptorJsonWithin(this.descriptor, this.schema, maxText);
   }
 
   /** The descriptor as the bytes an RPC header's requestDescriptor or responseDescriptor carries. */
@@ -110,9 +116,14 @@ export class Codec<T> implements CodecParts<T> {
  * CompileDescriptorJSON.
  */
 export function compileDescriptorJson(text: string | Uint8Array, hash: string): Schema {
+  return compileDescriptorJsonWithin(text, hash, sharedMaxSchemaText());
+}
+
+/** @internal compileDescriptorJson, held to a context's maxSchemaText. */
+export function compileDescriptorJsonWithin(text: string | Uint8Array, hash: string, maxText: number): Schema {
   let s: Schema;
   try {
-    s = compile(readDescriptorJson(text));
+    s = compileWithin(readDescriptorJson(text), maxText, typeof text === "string" ? utf8Length(text) : text.length);
   } catch (e) {
     if (e instanceof EncodeError) throw new EncodeError(`the descriptor: ${e.message}`);
     throw e;

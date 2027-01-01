@@ -174,6 +174,8 @@ function readJsonUnion(n: Node, r: JsonReader): Value {
 function readJsonRecord(n: Node, r: JsonReader, caseFields: boolean): Rec {
   at(n.name, () => r.objectOpen());
   const count = n.fields.length;
+  const level = r.openContainers;
+  r.room?.takeAt(count, level);
   const values: Value[] = new Array<Value>(count).fill(null);
   const seen: boolean[] = new Array<boolean>(count).fill(false);
   for (let first = true; ; first = false) {
@@ -197,8 +199,10 @@ function readJsonRecord(n: Node, r: JsonReader, caseFields: boolean): Rec {
   for (let i = 0; i < count; i++) {
     if (seen[i]) continue;
     const f = n.fields[i]!;
-    if (f.hasDefault) values[i] = f.default;
-    else if (!(f.type.kind === Kind.Nullable || (f.type.kind === Kind.Union && f.type.nullable))) throw new EncodeError(`${n.name}.${f.name}: the field is missing and has no default`);
+    if (f.hasDefault) {
+      r.room?.takeAt(f.defaultSize, level + f.defaultDepth);
+      values[i] = f.default;
+    } else if (!(f.type.kind === Kind.Nullable || (f.type.kind === Kind.Union && f.type.nullable))) throw new EncodeError(`${n.name}.${f.name}: the field is missing and has no default`);
   }
   return new Rec(values);
 }

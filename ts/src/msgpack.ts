@@ -13,6 +13,7 @@
 // A field's name is not on the wire: the writer and the reader hold the same schema hash, which says they agree
 // on the fields and their order.
 
+import type { DefaultsRoom } from "./schema_limits.js";
 import { sharedMaxDepth, tooDeep } from "./depth.js";
 import { EncodeError, Json, MAX_DURATION_MILLIS, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson, timestampWritten } from "./prims.js";
 
@@ -43,6 +44,8 @@ export class Writer {
   private a: Uint8Array;
   private view: DataView;
   private n = 0;
+  /** @internal What the writer's defaults may still add to the message a Transcoder writes; absent for any other Writer. */
+  defaultsRoom: DefaultsRoom | undefined = undefined;
 
   constructor(initial = 256) {
     this.a = new Uint8Array(Math.max(initial, 16));

@@ -4,10 +4,11 @@
 //
 // A Descriptor is data. compile makes the Schema that reads and writes values of the type.
 
-import { DEFAULT_MAX_DEPTH, sharedMaxDepth } from "./depth.js";
+import { sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter, member } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
-import { EncodeError, Json, at } from "./prims.js";
+import { EncodeError, Json, at, placed } from "./prims.js";
+import { DefaultsRoom, MAX_DESCRIPTOR_DEPTH, MAX_OPEN_TYPES, MAX_TYPE_NAME, sharedMaxSchemaText, tooManyOpen, utf8Length } from "./schema_limits.js";
 import { sha256Hex } from "./sha256.js";
 import { Value, read, readJson, write, writeJson } from "./values.js";
 
@@ -109,6 +110,10 @@ export interface NodeField {
   type: Node;
   hasDefault: boolean;
   default: Value;
+  /** What the default takes of the room for the schema's defaults (compileWithin). */
+  defaultSize: number;
+  /** How many levels deep the default nests, each record in it filled. */
+  defaultDepth: number;
 }
 
 export function node(kind: Kind, name: string): Node {
@@ -125,7 +130,10 @@ export class Schema {
 
   /** canonicalText: the type's canonical text (spec/README.md, section 2). */
   /** @internal root: the compiled type, which a transcoder plans by. */
-  constructor(readonly root: Node, readonly canonicalText: string) {
+  /** @internal size: the bytes the schema is made from, its canonical text and its descriptor in JSON; what it takes to
+   * hold is in proportion.
+   */
+  constructor(readonly root: Node, readonly canonicalText: string, readonly size = canonicalText.length) {
     this.hashHex = sha256Hex(utf8.encode(canonicalText));
   }
 
@@ -172,16 +180,29 @@ export class Schema {
   }
 }
 
-/** Checks a Descriptor and makes the Schema of the Descriptor's root. */
+/** Checks a Descriptor and makes the Schema of the Descriptor's root. The schema is held to the maxSchemaText of
+ * MarshalContext.shared.
+ */
 export function compile(d: Descriptor): Schema {
+  return compileWithin(d, sharedMaxSchemaText(), 0);
+}
+
+/** @internal compile, held to a limit of its own. descriptorBytes: the length of the descriptor in JSON, 0 when it was not
+ * read from there.
+ */
+export function compileWithin(d: Descriptor, maxText: number, descriptorBytes: number): Schema {
   const declared = new Map<string, Declared>();
   const nodes = new Map<string, Node>();
   // the types over a carrier being resolved, to refuse one that is over itself
   const resolving = new Set<string>();
+  // how many types are being compiled, each inside the one before
+  let open = 0;
   const defaults: { field: NodeField; text: Json; path: string }[] = [];
 
   for (const t of d.types) {
     if (!t.name) throw new EncodeError("the descriptor declares a type with no name");
+    const bytes = utf8Length(t.name);
+    if (bytes > MAX_TYPE_NAME) throw new EncodeError(`the descriptor declares a type with a name of ${bytes} bytes, and the limit is ${MAX_TYPE_NAME}`);
     const lower = t.name.toLowerCase();
     const other = declared.get(lower);
     if (other) throw new EncodeError(`the descriptor declares ${other.name} and ${t.name}, which are one name`);
@@ -189,7 +210,16 @@ export function compile(d: Descriptor): Schema {
     declared.set(lower, t);
   }
 
+  /** The node of a type where the type is used. */
   function compileType(t: Type): Node {
+    if (open === MAX_OPEN_TYPES) throw tooManyOpen();
+    open++;
+    const n = compileKind(t);
+    open--;
+    return n;
+  }
+
+  function compileKind(t: Type): Node {
     if (!t) throw new EncodeError("a type is missing");
     switch (t.kind) {
       case "Null":
@@ -328,7 +358,7 @@ export function compile(d: Descriptor): Schema {
       if (lower === "case") throw new EncodeError(`${n.name}: case is not a field's name`);
       const type = at(n.name + "." + f.name, () => compileType(f.type));
       n.byLower.set(lower, i);
-      const nf: NodeField = { name: f.name, lower, aliases: [], member: member(f.name), type, hasDefault: f.default !== undefined, default: null };
+      const nf: NodeField = { name: f.name, lower, aliases: [], member: member(f.name), type, hasDefault: f.default !== undefined, default: null, defaultSize: 0, defaultDepth: 0 };
       n.fields.push(nf);
       if (f.default !== undefined) defaults.push({ field: nf, text: f.default, path: n.name + "." + f.name });
     });
@@ -347,16 +377,29 @@ export function compile(d: Descriptor): Schema {
   }
 
   const root = compileType(d.root);
-  // A default is read by the field's own type, which is whole only now.
+  // A default is read by the field's own type, which is whole only now. A default's size is the length of its text, one for
+  // each field of each record in it, and the size of each default that fills a field of those records: a default that fills
+  // another is held once and written each time, so the sizes can double from one default to the next.
+  const room = new DefaultsRoom(maxText, (limit) => `the schema's defaults are longer than the limit of ${limit}, each record in them filled`);
   for (const p of defaults) {
-    p.field.default = at(`${p.path}: the default ${p.text.text}`, () => {
-      const r = JsonReader.within(p.text.text, false, DEFAULT_MAX_DEPTH);
-      const v = readJson(p.field.type, r);
+    const before = room.used;
+    room.deepest = 0;
+    try {
+      room.take(utf8Length(p.text.text));
+      const r = JsonReader.within(p.text.text, false, MAX_DESCRIPTOR_DEPTH);
+      r.room = room;
+      p.field.default = readJson(p.field.type, r);
       r.done();
-      return v;
-    });
+    } catch (e) {
+      if (room.passed) throw room.error().at(p.path);
+      throw room.tooDeep ? room.tooDeepError().at(p.path) : placed(e, `${p.path}: the default ${p.text.text}`);
+    }
+    p.field.defaultSize = room.used - before;
+    p.field.defaultDepth = room.deepest;
   }
-  return new Schema(root, canonicalText(root, []));
+  const w = new TextWriter(maxText);
+  at(root.name, () => w.write(root));
+  return new Schema(root, w.text, w.length + descriptorBytes);
 }
 
 /** The order of two names: by their lower case, char by char. */
@@ -366,42 +409,115 @@ function compareNames(x: string, y: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-/** A node's canonical text. open: the records and enums being written, innermost first. */
-export function canonicalText(n: Node, open: Node[]): string {
-  switch (n.kind) {
-    case Kind.Prim:
-      return n.name.toLowerCase();
-    case Kind.List:
-      return "[" + canonicalText(n.elem!, open) + "]";
-    case Kind.Map:
-      return "map[" + canonicalText(n.key!, open) + "," + canonicalText(n.elem!, open) + "]";
-    case Kind.Nullable:
-      return canonicalText(n.elem!, open) + "|null";
-    case Kind.Union: {
-      const members = n.members.map((m, i) => {
-        // A type over Str is a member by the type's own name.
-        const bare = m.kind === Kind.Prim && n.memberNames[i]!.toLowerCase() === m.prim!.toLowerCase();
-        return (bare ? "" : n.memberNames[i]!.toLowerCase() + "=") + canonicalText(m, open);
-      });
-      return members.join("|") + (n.nullable ? "|null" : "");
+/** @internal Writes the canonical text of a type. A type is written out at each place it is used, so the text can double with
+ * each type of a descriptor: nothing is written past the limit, and the first byte that would be ends the writing.
+ */
+export class TextWriter {
+  text = "";
+  /** The bytes written. */
+  length = 0;
+  // the records and enums being written, outermost first, and how many types are open, those with no name too
+  private readonly named: Node[] = [];
+  private open = 0;
+
+  constructor(private readonly limit: number) {}
+
+  private put(s: string): void {
+    const n = utf8Length(s);
+    if (n > this.limit - this.length) throw new EncodeError(`the canonical text is longer than the limit of ${this.limit} bytes`);
+    this.text += s;
+    this.length += n;
+  }
+
+  write(n: Node): void {
+    if (this.open === MAX_OPEN_TYPES) throw tooManyOpen();
+    this.open++;
+    switch (n.kind) {
+      case Kind.Prim:
+        this.put(n.prim!.toLowerCase());
+        break;
+      case Kind.List:
+        this.put("[");
+        this.write(n.elem!);
+        this.put("]");
+        break;
+      case Kind.Map:
+        this.put("map[");
+        this.write(n.key!);
+        this.put(",");
+        this.write(n.elem!);
+        this.put("]");
+        break;
+      case Kind.Nullable:
+        this.write(n.elem!);
+        this.put("|null");
+        break;
+      case Kind.Union:
+        this.members(n);
+        break;
+      default: {
+        const out = outward(this.named, n);
+        if (out >= 0) {
+          this.put("^" + out);
+          break;
+        }
+        this.named.push(n);
+        if (n.kind === Kind.Record) {
+          this.put("record{");
+          this.fields(n);
+        } else {
+          this.put("enum{");
+          this.cases(n);
+        }
+        this.put("}");
+        this.named.pop();
+      }
     }
-    default: {
-      const depth = open.indexOf(n);
-      if (depth >= 0) return "^" + depth;
-      const inside = [n, ...open];
-      if (n.kind === Kind.Record) return "record{" + fieldsText(n, inside) + "}";
+    this.open--;
+  }
+
+  private members(n: Node): void {
+    for (let i = 0; i < n.members.length; i++) {
+      if (i > 0) this.put("|");
+      const m = n.members[i]!;
+      const name = n.memberNames[i]!.toLowerCase();
+      // A type over Str is a member by the type's own name.
+      if (m.kind !== Kind.Prim || name !== m.prim!.toLowerCase()) {
+        this.put(name);
+        this.put("=");
+      }
+      this.write(m);
+    }
+    if (n.nullable) this.put("|null");
+  }
+
+  private cases(n: Node): void {
+    for (let i = 0; i < n.caseNames.length; i++) {
+      if (i > 0) this.put(",");
+      this.put(n.caseNames[i]!.toLowerCase());
+      const record = n.caseRecords[i];
+      if (record === undefined) continue;
+      this.put("(");
       // A case's fields are not a record of their own in the text: ^n counts the enum.
-      const cases = n.caseNames.map((name, i) => name.toLowerCase() + (n.caseRecords[i] ? "(" + fieldsText(n.caseRecords[i]!, inside) + ")" : ""));
-      return "enum{" + cases.join(",") + "}";
+      this.fields(record);
+      this.put(")");
+    }
+  }
+
+  private fields(n: Node): void {
+    for (let at = 0; at < n.wire.length; at++) {
+      const f = n.fields[n.wire[at]!]!;
+      if (at > 0) this.put(",");
+      this.put(f.lower);
+      if (f.hasDefault) this.put("?");
+      this.put(":");
+      this.write(f.type);
     }
   }
 }
 
-function fieldsText(n: Node, open: Node[]): string {
-  return n.wire
-    .map((i) => {
-      const f = n.fields[i]!;
-      return f.lower + (f.hasDefault ? "?" : "") + ":" + canonicalText(f.type, open);
-    })
-    .join(",");
+/** How many of the open records and enums, outermost first, are inside n, which is the n of ^n; -1 when n is not open. */
+export function outward(open: Node[], n: Node): number {
+  const at = open.lastIndexOf(n);
+  return at < 0 ? -1 : open.length - 1 - at;
 }
