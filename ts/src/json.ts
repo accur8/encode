@@ -12,6 +12,7 @@
 //   an enum's case   the case's name, or {"case": name, ...the case's fields} for a case with fields
 //   a union          {"the member's type": value}
 
+import { sharedMaxDepth, tooDeep } from "./depth.js";
 import { EncodeError, Json, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, at, base64, durationOfNumber, durationText, jsonEnd, parseDuration, timestampMillis, timestampText, unbase64 } from "./prims.js";
 
 const INT64_MAX = 9223372036854775807n;
@@ -208,8 +209,19 @@ export class JsonReader {
   private keyFrom = 0;
   private keyTo = 0;
   private keyEscaped = false;
+  // how many arrays and objects are open, and how many may be (MarshalConfig.maxDepth)
+  private depth = 0;
+  private limit = sharedMaxDepth();
 
+  /** A reader held to the shared context's maxDepth. */
   constructor(private readonly s: string, readonly passUnknown = false) {}
+
+  /** @internal A reader held to a limit of its own. */
+  static within(s: string, passUnknown: boolean, limit: number): JsonReader {
+    const r = new JsonReader(s, passUnknown);
+    r.limit = limit;
+    return r;
+  }
 
   private space(): void {
     const s = this.s;
@@ -249,6 +261,21 @@ export class JsonReader {
     this.space();
     if (this.s.charCodeAt(this.i) !== c) throw this.not(wanted);
     this.i++;
+  }
+
+  /** Reads the opening of an array or an object, after any space. One past the limit is refused and not read. */
+  private open(c: number, wanted: string): void {
+    this.space();
+    if (this.s.charCodeAt(this.i) !== c) throw this.not(wanted);
+    if (this.depth >= this.limit) throw tooDeep(this.limit, this.i);
+    this.i++;
+    this.depth++;
+  }
+
+  /** Reads the close of an array or an object, after any space. */
+  private close(c: number, wanted: string): void {
+    this.punct(c, wanted);
+    this.depth--;
   }
 
   /** Reads a null when a null is next, and says whether one was. */
@@ -433,54 +460,60 @@ export class JsonReader {
   json(): Json {
     this.space();
     const start = this.i;
-    this.skip();
+    this.skipWithin(Infinity); // the inside of a Json is not the message's nesting
     return new Json(this.s.slice(start, this.i));
   }
 
   /** Reads past one value of any kind: the value of a field the record does not have. The value is held to
-   * JSON's grammar, so text that is not JSON is refused wherever in a message the text is.
+   * JSON's grammar, so text that is not JSON is refused wherever in a message the text is, and to the limit on how deep
+   * the message nests.
    */
   skip(): void {
+    this.skipWithin(this.limit);
+  }
+
+  private skipWithin(limit: number): void {
     this.space();
     if (this.i >= this.s.length) throw this.not("a value");
     const start = this.i;
-    const end = jsonEnd(this.s, this.i);
+    const end = jsonEnd(this.s, this.i, limit - this.depth);
     if (end < 0) {
-      this.span();
+      this.span(limit);
       throw new EncodeError(`the value at byte ${start} is not JSON`);
     }
     this.i = end;
   }
 
-  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, for
-   * skip's error to say, as the Go library's reader says.
+  /** Reads to the end of one value by its brackets and quotes alone: where text that is not JSON goes wrong, or
+   * nests past the limit, for skip's error to say, as the Go library's reader says.
    */
-  private span(): void {
-    let depth = 0;
+  private span(limit: number): void {
+    let inside = 0;
     for (;;) {
       this.space();
       const c = this.s[this.i];
       if (c === undefined) throw this.not("a value");
       if (c === "{" || c === "[") {
-        depth++;
+        if (this.depth + inside >= limit) throw tooDeep(limit, this.i);
+        inside++;
         this.i++;
       } else if (c === "}" || c === "]") {
-        if (depth === 0) throw this.not("a value");
-        depth--;
+        if (inside === 0) throw this.not("a value");
+        inside--;
         this.i++;
       } else if (c === "," || c === ":") {
-        if (depth === 0) throw this.not("a value");
+        if (inside === 0) throw this.not("a value");
         this.i++;
       } else if (c === '"') this.text("a string");
       else if (c === "-" || (c >= "0" && c <= "9")) this.number();
       else if (!this.word("true") && !this.word("false") && !this.word("null")) throw this.not("a value");
-      if (depth === 0) return;
+      if (inside === 0) return;
     }
   }
 
   /** The opening of an array. arrayMore is next, before each value. */
   arrayOpen(): void {
-    this.punct(91, "an array");
+    this.open(91, "an array");
   }
 
   /** Whether the array has another value, reading up to that value: the comma before it, or the array's close
@@ -495,6 +528,7 @@ export class JsonReader {
     const c = this.s.charCodeAt(this.i);
     if (c === closing) {
       this.i++;
+      this.depth--;
       return false;
     }
     if (!first) {
@@ -507,7 +541,7 @@ export class JsonReader {
 
   /** The opening of a Map: a list of [key, value] pairs. mapMore is next. */
   mapOpen(): void {
-    this.punct(91, "a Map, which is a list of [key, value] pairs");
+    this.open(91, "a Map, which is a list of [key, value] pairs");
   }
 
   /** Whether the Map has another pair, reading up to that pair's key. The key is next, then pairValue, the value
@@ -515,7 +549,7 @@ export class JsonReader {
    */
   mapMore(first: boolean): boolean {
     if (!this.more(first, 93, "a [key, value] pair or the end of the Map")) return false;
-    this.punct(91, "a [key, value] pair");
+    this.open(91, "a [key, value] pair");
     return true;
   }
 
@@ -526,12 +560,12 @@ export class JsonReader {
 
   /** The close of a pair. */
   pairEnd(): void {
-    this.punct(93, "the end of the pair: a key and a value");
+    this.close(93, "the end of the pair: a key and a value");
   }
 
   /** The opening of an object. nextKey is next, before each value. */
   objectOpen(): void {
-    this.punct(123, "an object");
+    this.open(123, "an object");
   }
 
   /** The next member's name and the colon; undefined at the object's close. */
@@ -644,7 +678,7 @@ export class JsonReader {
   tag(names: readonly string[], name: string): number {
     let member: string | undefined;
     try {
-      this.punct(123, "an object with one name, a member of " + name);
+      this.open(123, "an object with one name, a member of " + name);
       member = this.name(true);
     } catch (e) {
       throw e instanceof EncodeError ? e.at(name) : e;
@@ -655,7 +689,7 @@ export class JsonReader {
 
   /** The close of what tag opened. */
   tagEnd(): void {
-    this.punct(125, "the end of the object: one name and its value");
+    this.close(125, "the end of the object: one name and its value");
   }
 
   /** Which case of the enum `name`, an enum with a case that has fields, is next:
@@ -671,17 +705,21 @@ export class JsonReader {
   caseTag(names: readonly string[], name: string): number {
     this.space();
     if (this.s.charCodeAt(this.i) !== 123) return this.index(names, name, "a case");
+    if (this.depth >= this.limit) throw tooDeep(this.limit, this.i).at(name);
     const open = this.i;
     this.i++;
+    this.depth++;
     for (let first = true; ; first = false) {
       const member = at(name, () => this.name(first));
       if (member === undefined) throw new EncodeError(`${name}: the object at byte ${open} has no member "case", which names a case of ${name} (${names.join(", ")})`);
       if (member.toLowerCase() === "case") {
         const found = this.index(names, name, "a case");
         this.i = open;
+        this.depth--;
         return -1 - found;
       }
-      at(name, () => this.skip());
+      // With no limit: what is passed over is read again as what it is, and may be a Json, whose inside has none.
+      at(name, () => this.skipWithin(Infinity));
     }
   }
 }

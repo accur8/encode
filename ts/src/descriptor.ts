@@ -4,6 +4,7 @@
 //
 // A Descriptor is data. compile makes the Schema that reads and writes values of the type.
 
+import { DEFAULT_MAX_DEPTH, sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter, member } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
 import { EncodeError, Json, at } from "./prims.js";
@@ -132,7 +133,12 @@ export class Schema {
    * name is refused.
    */
   decodeJson(text: string | Uint8Array, passUnknown = false): Value {
-    const r = new JsonReader(typeof text === "string" ? text : fromUtf8.decode(text), passUnknown);
+    return this.decodeJsonWithin(text, passUnknown, sharedMaxDepth());
+  }
+
+  /** @internal decodeJson, held to a limit of its own. */
+  decodeJsonWithin(text: string | Uint8Array, passUnknown: boolean, limit: number): Value {
+    const r = JsonReader.within(typeof text === "string" ? text : fromUtf8.decode(text), passUnknown, limit);
     const v = readJson(this.root, r);
     r.done();
     return v;
@@ -147,7 +153,12 @@ export class Schema {
 
   /** One value from the msgpack form. */
   decode(b: Uint8Array): Value {
-    const r = new Reader(b);
+    return this.decodeWithin(b, sharedMaxDepth());
+  }
+
+  /** @internal decode, held to a limit of its own. */
+  decodeWithin(b: Uint8Array, limit: number): Value {
+    const r = Reader.within(b, limit);
     const v = read(this.root, r);
     r.done();
     return v;
@@ -339,7 +350,7 @@ export function compile(d: Descriptor): Schema {
   // A default is read by the field's own type, which is whole only now.
   for (const p of defaults) {
     p.field.default = at(`${p.path}: the default ${p.text.text}`, () => {
-      const r = new JsonReader(p.text.text);
+      const r = JsonReader.within(p.text.text, false, DEFAULT_MAX_DEPTH);
       const v = readJson(p.field.type, r);
       r.done();
       return v;

@@ -31,8 +31,15 @@ export function at<T>(where: string, read: () => T): T {
   try {
     return read();
   } catch (e) {
-    throw e instanceof EncodeError ? e.at(where) : e;
+    throw placed(e, where);
   }
+}
+
+/** What to throw for e, caught at `where`: an EncodeError says the place. For code that calls itself for each level of a
+ * message, where the two calls of `at` at each level would take the call stack.
+ */
+export function placed(e: unknown, where: string): unknown {
+  return e instanceof EncodeError ? e.at(where) : e;
 }
 
 /** Json is any JSON value, held as the value's text. */
@@ -464,9 +471,10 @@ function isSpace(c: number): boolean {
 
 /** Where the JSON value that begins at s[from] ends, or -1 when the text from there is not one JSON value by
  * JSON's grammar. No space before the value is read. The value's nesting is held in a stack of its own, so a
- * value nested deep does not use the call stack.
+ * value nested deep does not use the call stack. limit: how deep the value may nest; the answer for one that nests deeper
+ * is -1.
  */
-export function jsonEnd(s: string, from: number): number {
+export function jsonEnd(s: string, from: number, limit = Infinity): number {
   const to = s.length;
   let i = from;
   const stack: boolean[] = []; // true: an object. false: an array.
@@ -516,6 +524,7 @@ export function jsonEnd(s: string, from: number): number {
     if (i >= to) return -1;
     let opened = false;
     const c = s[i];
+    if (stack.length >= limit && (c === "{" || c === "[")) return -1;
     if (c === "{") {
       i++;
       space();

@@ -99,23 +99,26 @@ test("the error names what the schema has, what the wire has, and where", () => 
   refused("nothing", "expected a string and found the end of the message at byte 0", () => new Reader(new Uint8Array(0)).str());
 });
 
-test("a value is read past however deep it nests", () => {
-  const levels = 1_000_000;
-  const deep = (...opening: number[]): Uint8Array => Uint8Array.from({ length: levels * opening.length }, (_, k) => opening[k % opening.length]!);
-  for (const [name, b, end] of [
-    ["arrays", deep(0x91), 1],
-    ["maps, each the value of one", deep(0x81, 0x01), 1],
-    ["maps, each the key of one", deep(0x81), levels + 1],
-  ] as const) {
-    const message = new Uint8Array(b.length + end + 1);
-    message.set(b);
+test("a value is read past without the call stack, no deeper than the limit", () => {
+  const deep = (levels: number, end: number, ...opening: number[]): Uint8Array => {
+    const message = new Uint8Array(levels * opening.length + end + 1);
+    for (let k = 0; k < levels * opening.length; k++) message[k] = opening[k % opening.length]!;
     message[message.length - 1] = 7;
-    const r = new Reader(message);
+    return message;
+  };
+  for (const [name, opening, end] of [
+    ["arrays", [0x91], () => 1],
+    ["maps, each the value of one", [0x81, 0x01], () => 1],
+    ["maps, each the key of one", [0x81], (levels: number) => levels + 1],
+  ] as const) {
+    const r = new Reader(deep(1000, end(1000), ...opening));
     r.skip();
     assert.equal(r.int(), 7, name);
     r.done();
+    for (const levels of [1001, 1_000_000])
+      refused(name, `the message nests deeper than the limit of 1000 levels at byte ${1000 * opening.length}`, () => new Reader(deep(levels, end(levels), ...opening)).skip());
   }
-  refused("arrays cut short", "an array of 1 values at byte 1000000, and the message has 0 bytes left", () => new Reader(deep(0x91)).skip());
+  refused("arrays cut short", "an array of 1 values at byte 900, and the message has 0 bytes left", () => new Reader(deep(900, 0, 0x91).subarray(0, 900)).skip());
 });
 
 test("each value is read past to its end, and a value cut short or of no type is refused where it is", () => {

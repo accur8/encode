@@ -1,6 +1,7 @@
 // How one message goes on the wire: what generated code states for each record of a model, as the Go library's
 // encode.Codec. write and read are the msgpack form, writeJson and readJson the JSON form.
 
+import { sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
 import { Schema, compile } from "./descriptor.js";
@@ -69,7 +70,12 @@ export class Codec<T> implements CodecParts<T> {
 
   /** The one message b holds, with nothing after the message. */
   decode(b: Uint8Array): T {
-    const r = new Reader(b);
+    return this.decodeWithin(b, sharedMaxDepth());
+  }
+
+  /** @internal decode, held to a context's maxDepth. */
+  decodeWithin(b: Uint8Array, limit: number): T {
+    const r = Reader.within(b, limit);
     const m = this.read(r);
     at(this.name, () => r.done());
     return m;

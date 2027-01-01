@@ -11,6 +11,7 @@ import { EncodeError, Json, Rec, Type, Value, compile, descriptorJson, descripto
 // The file is itself read by this library, by the Schema of this descriptor.
 const str: Type = { kind: "Str" };
 const json: Type = { kind: "Json" };
+const parts: Type = { kind: "Union", members: [{ kind: "Named", name: "Parts" }, { kind: "Null" }] };
 const fileSchema = compile({
   root: { kind: "List", of: { kind: "Named", name: "Group" } },
   types: [
@@ -25,9 +26,18 @@ const fileSchema = compile({
           { name: "refused", type: { kind: "List", of: { kind: "Named", name: "Refused" } }, default: new Json("[]") },
           // refusedDescriptor: compiling the descriptor is refused with this error, and the group has nothing else
           { name: "refusedDescriptor", type: { kind: "Union", members: [str, { kind: "Null" }] } },
+          { name: "deep", type: { kind: "List", of: { kind: "Named", name: "Deep" } }, default: new Json("[]") },
         ],
       },
     },
+    {
+      name: "Deep",
+      is: { kind: "Record", fields: [{ name: "about", type: str }, { name: "json", type: parts }, { name: "msgpack", type: parts }, { name: "reads", type: parts },
+        { name: "refused", type: { kind: "Union", members: [str, { kind: "Null" }] } }] },
+    },
+    { name: "Part", is: { kind: "Record", fields: [{ name: "text", type: str }, { name: "times", type: { kind: "Int" }, default: new Json("1") }] } },
+    // a long input by a rule: each part's text so many times over
+    { name: "Parts", is: { kind: "Over", carrier: { kind: "List", of: { kind: "Named", name: "Part" } } } },
     { name: "Held", is: { kind: "Record", fields: [{ name: "json", type: json }, { name: "msgpack", type: str }, { name: "reads", type: { kind: "List", of: json }, default: new Json("[]") }] } },
     {
       name: "Refused",
@@ -55,6 +65,9 @@ function compact(text: string): string {
   }
   return out;
 }
+
+/** A long input by a rule (vectors/README.md). */
+const repeated = (held: Value): string | null => held === null ? null : (held as Value[]).map((p) => (p as Rec).fields).map(([text, times]) => (text as string).repeat(Number(times))).join("");
 
 const hex = (b: Uint8Array): string => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("");
 const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
@@ -102,6 +115,29 @@ for (const file of files) {
           `refused ${i} was read; want an error at "${at}"`,
         );
       });
+      // Messages that nest deep, or are wide: refused, or read from each form given and written in each.
+      for (const held of group[7] as Value[]) {
+        const [about, ...inputs] = (held as Rec).fields as [string, ...Value[]];
+        const [json, msgpack, reads] = inputs.slice(0, 3).map(repeated) as [string | null, string | null, string | null];
+        const refusal = inputs[3] as string | null;
+        if (refusal !== null) {
+          assert.throws(
+            () => (json !== null ? s.decodeJson(json) : s.decode(unhex(msgpack!))),
+            (e: unknown) => {
+              assert.ok(e instanceof EncodeError && e.message.endsWith(refusal), `${about}: ...${String(e).slice(-200)}; want "${refusal}"`);
+              return true;
+            },
+            `${about}: read; want "${refusal}"`,
+          );
+          continue;
+        }
+        const values = [json, reads].filter((t) => t !== null).map((t) => s.decodeJson(t));
+        if (msgpack !== null) values.push(s.decode(unhex(msgpack)));
+        for (const v of values) {
+          if (json !== null) assert.ok(s.encodeJson(v) === json, `${about}: written in JSON otherwise`);
+          if (msgpack !== null) assert.ok(hex(s.encode(v)) === msgpack, `${about}: written in msgpack otherwise`);
+        }
+      }
     });
   }
 }

@@ -17,9 +17,10 @@
 // a field that was nullable for the writer and is not for the reader. What transcode refuses, at the message: a case
 // or a member the writer has and the reader does not, when the message holds one.
 
+import { sharedMaxDepth } from "./depth.js";
 import { Kind, Node, NodeField, Schema, canonicalText, node } from "./descriptor.js";
 import { Reader, Writer, noCase } from "./msgpack.js";
-import { EncodeError, at } from "./prims.js";
+import { EncodeError, at, placed } from "./prims.js";
 import { write } from "./values.js";
 
 const enum P {
@@ -77,8 +78,13 @@ export class Transcoder {
    * is.
    */
   transcode(msg: Uint8Array): Uint8Array {
+    return this.transcodeWithin(msg, sharedMaxDepth());
+  }
+
+  /** @internal transcode, held to a context's maxDepth. */
+  transcodeWithin(msg: Uint8Array, limit: number): Uint8Array {
     if (this.root === undefined) return msg;
-    const r = new Reader(msg);
+    const r = Reader.within(msg, limit);
     const w = new Writer(msg.length + 16);
     run(this.root, r, w);
     r.done();
@@ -224,73 +230,101 @@ class Planner {
   }
 }
 
-/** Reads one value of the writer's type from r and writes the reader's form of the value to w. */
+/** Reads one value of the writer's type from r and writes the reader's form of the value to w.
+ *
+ * run calls itself for each level of a message: where it does, the place of an error is said in a catch and not with
+ * `at`, whose two calls would stand on the call stack at every level.
+ */
 function run(p: Plan, r: Reader, w: Writer): void {
+  while (p.kind === P.Nullable) {
+    if (r.nil()) return w.nil();
+    p = p.elem!;
+  }
   switch (p.kind) {
-    case P.Copy: {
-      const start = r.i;
-      at(describe(p.writer), () => r.skip());
-      w.raw(r.b.subarray(start, r.i));
-      return;
-    }
-    case P.Nullable:
-      if (r.nil()) w.nil();
-      else run(p.elem!, r, w);
-      return;
-    case P.List: {
-      const count = at(describe(p.writer), () => r.arrayLen());
-      w.arrayLen(count);
-      for (let k = 0; k < count; k++) at(`[${k}]`, () => run(p.elem!, r, w));
-      return;
-    }
-    case P.Map: {
-      const count = at(describe(p.writer), () => r.mapLen());
-      w.mapLen(count);
-      for (let k = 0; k < count; k++) {
-        const start = r.i;
-        r.skip();
-        w.raw(r.b.subarray(start, r.i));
-        at(`[${k}]`, () => run(p.elem!, r, w));
-      }
-      return;
-    }
+    case P.List:
+      return runList(p, r, w);
+    case P.Map:
+      return runMap(p, r, w);
     case P.Record:
       return runRecord(p, r, w);
     case P.Enum:
       return runEnum(p, r, w);
     case P.Union:
       return runUnion(p, r, w);
+    default:
+      at(describe(p.writer), () => copy(r, w));
+  }
+}
+
+/** Reads past one value and writes its bytes as they are. */
+function copy(r: Reader, w: Writer): void {
+  const start = r.i;
+  r.skip();
+  w.raw(r.b.subarray(start, r.i));
+}
+
+function runList(p: Plan, r: Reader, w: Writer): void {
+  const count = at(describe(p.writer), () => r.arrayLen());
+  w.arrayLen(count);
+  for (let k = 0; k < count; k++) {
+    try {
+      run(p.elem!, r, w);
+    } catch (e) {
+      throw placed(e, `[${k}]`);
+    }
+  }
+}
+
+function runMap(p: Plan, r: Reader, w: Writer): void {
+  const count = at(describe(p.writer), () => r.mapLen());
+  w.mapLen(count);
+  for (let k = 0; k < count; k++) {
+    copy(r, w);
+    try {
+      run(p.elem!, r, w);
+    } catch (e) {
+      throw placed(e, `[${k}]`);
+    }
   }
 }
 
 function runRecord(p: Plan, r: Reader, w: Writer): void {
   r.record(p.writerFields, p.writer.name);
-  // Where each of the writer's fields starts: the reader's order is not the writer's.
-  const starts: number[] = [];
-  for (let k = 0; k < p.writerFields; k++) {
-    starts.push(r.i);
-    at(`${p.writer.name}.${p.writer.fields[p.writer.wire[k]!]!.name}`, () => r.skip());
-  }
-  const end = r.i;
+  const depth = r.depth();
+  const starts = fieldStarts(p, r);
   w.arrayLen(p.fields.length);
   for (const f of p.fields) {
     if (f.from < 0) {
       w.nil();
       continue;
     }
-    const where = `${p.reader.name}.${f.readerField.name}`;
-    let field = new Reader(r.b);
-    field.i = starts[f.from]!;
-    if (f.writerField!.hasDefault && field.nil()) {
-      // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not be the
-      // reader's: the writer's default, in the writer's form, is rewritten in its place.
-      const d = new Writer();
-      at(where, () => write(f.writerField!.type, d, f.writerField!.default));
-      field = new Reader(d.toBytes());
+    try {
+      run(f.plan!, fieldReader(f, r, starts[f.from]!, depth), w);
+    } catch (e) {
+      throw placed(e, `${p.reader.name}.${f.readerField.name}`);
     }
-    at(where, () => run(f.plan!, field, w));
   }
-  r.i = end;
+}
+
+/** Where each of the writer's fields starts, which r reads past: the reader's order is not the writer's. */
+function fieldStarts(p: Plan, r: Reader): number[] {
+  const starts: number[] = [];
+  for (let k = 0; k < p.writerFields; k++) {
+    starts.push(r.i);
+    at(`${p.writer.name}.${p.writer.fields[p.writer.wire[k]!]!.name}`, () => r.skip());
+  }
+  return starts;
+}
+
+/** A reader of its own at a field's place, as deep as the field is: r has read past the whole record. */
+function fieldReader(f: FieldPlan, r: Reader, start: number, depth: number): Reader {
+  const field = r.inner(r.b, start, depth);
+  if (!f.writerField!.hasDefault || !field.nil()) return field;
+  // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not be the
+  // reader's: the writer's default, in the writer's form, is rewritten in its place.
+  const d = new Writer();
+  write(f.writerField!.type, d, f.writerField!.default);
+  return r.inner(d.toBytes(), 0, depth);
 }
 
 function runEnum(p: Plan, r: Reader, w: Writer): void {
@@ -309,7 +343,7 @@ function runEnum(p: Plan, r: Reader, w: Writer): void {
   }
   w.arrayLen(2);
   w.int(j);
-  // A writer's case with no fields: an empty record stands for them.
+  // A writer's case with no fields: an empty record stands for them, which is not the message's and is no level of it.
   run(p.cases[i]!, tagged ? r : new Reader(new Uint8Array([0x90])), w);
 }
 
@@ -325,5 +359,9 @@ function runUnion(p: Plan, r: Reader, w: Writer): void {
   if (j < 0) throw new EncodeError(`${wn.name}: the writer's member ${wn.memberNames[i]} is not a member of the reader's ${p.reader.name}`);
   w.arrayLen(2);
   w.int(j);
-  at(wn.name, () => run(p.members[i]!, r, w));
+  try {
+    run(p.members[i]!, r, w);
+  } catch (e) {
+    throw placed(e, wn.name);
+  }
 }

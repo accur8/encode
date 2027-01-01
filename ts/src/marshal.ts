@@ -2,6 +2,7 @@
 // and where a program's schemas are kept by schema hash beyond the program.
 
 import { Codec, compileDescriptorJson } from "./codec.js";
+import { checkedMaxDepth, setSharedMaxDepth } from "./depth.js";
 import { Schema } from "./descriptor.js";
 import { EncodeError } from "./prims.js";
 import { Transcoder } from "./transcode.js";
@@ -48,6 +49,11 @@ export interface MarshalConfig {
    * (Resolver.seen), in milliseconds; DEFAULT_SEEN_EVERY_MILLIS when absent. The first is told at once.
    */
   seenEveryMillis?: number;
+  /** How many levels deep a message may nest (../spec/README.md, sections 3 and 4): one that nests deeper is refused;
+   * DEFAULT_MAX_DEPTH when absent. A MarshalContext refuses one that is not a whole number from 1 to MAX_DEPTH_LIMIT with
+   * a RangeError. A reader made with no context (new Reader, Codec.decode) takes the setting of MarshalContext.shared.
+   */
+  maxDepth?: number;
 }
 
 export const DEFAULT_REGISTRY_TIMEOUT_MILLIS = 5000;
@@ -87,6 +93,7 @@ export class MarshalContext {
   static readonly shared = new MarshalContext();
 
   private config: MarshalConfig;
+  private maxDepth: number; // config's, checked
   private readonly schemas = new Map<string, Schema>(); // the program's own and those resolved, for the life of the process
   private readonly sent = new Map<string, Schema>(); // from descriptors callers sent, at most MAX_SENT_SCHEMAS
   private readonly registered = new Map<string, Registration>();
@@ -96,12 +103,17 @@ export class MarshalContext {
   private reporting = false;
 
   constructor(config: MarshalConfig = {}) {
+    this.maxDepth = checkedMaxDepth(config.maxDepth);
     this.config = config;
   }
 
-  /** Sets the context's configuration. What the context holds is kept: a schema does not change. */
+  /** Sets the context's configuration. What the context holds is kept: a schema does not change. A
+   * configuration whose maxDepth is refused is not set.
+   */
   configure(config: MarshalConfig): void {
+    this.maxDepth = checkedMaxDepth(config.maxDepth);
     this.config = config;
+    if (this === MarshalContext.shared) setSharedMaxDepth(this.maxDepth);
   }
 
   currentConfig(): MarshalConfig {
@@ -232,11 +244,13 @@ export class MarshalContext {
   /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
    * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the
    * context looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
-   * UnknownSchemaError, or with unknown "pass" answered undecoded.
+   * UnknownSchemaError, or with unknown "pass" answered undecoded. The message is held to this context's maxDepth, as it
+   * is written and as it is transcoded.
    */
   async decodeFrom<T>(codec: Codec<T>, writer: string, bytes: Uint8Array): Promise<Decoded<T>> {
     this.seen(writer);
-    if (writer === codec.schema) return { message: codec.decode(bytes) };
+    const limit = this.maxDepth;
+    if (writer === codec.schema) return { message: codec.decodeWithin(bytes, limit) };
     let reader: Schema;
     try {
       reader = this.own(codec);
@@ -256,11 +270,11 @@ export class MarshalContext {
     }
     let body: Uint8Array;
     try {
-      body = t.transcode(bytes);
+      body = t.transcodeWithin(bytes, limit);
     } catch (e) {
       throw e instanceof EncodeError ? e.at(codec.name) : e;
     }
-    return { message: codec.decode(body) };
+    return { message: codec.decodeWithin(body, limit) };
   }
 
   /** p, or a rejection when p takes longer than the context's timeout. */

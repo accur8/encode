@@ -2,6 +2,7 @@
 // descriptorOfDescriptor describes. A Descriptor is read and written by that type's Schema, in the JSON form and
 // in the msgpack form, as any message is.
 
+import { DEFAULT_MAX_DEPTH } from "./depth.js";
 import { Case, Declared, Descriptor, Field, Scalar, Schema, Shape, Type, compile, typeWords } from "./descriptor.js";
 import { EncodeError, Json } from "./prims.js";
 import { CaseValue, Rec, Value } from "./values.js";
@@ -149,12 +150,12 @@ function valueOf(d: Descriptor): Value {
 
 /** A Descriptor from the JSON form. */
 export function readDescriptorJson(text: string | Uint8Array): Descriptor {
-  return descriptorOf(descriptorSchema().decodeJson(text));
+  return descriptorOf(descriptorSchema().decodeJsonWithin(text, false, DEFAULT_MAX_DEPTH));
 }
 
 /** A Descriptor from the msgpack form. */
 export function readDescriptor(b: Uint8Array): Descriptor {
-  return descriptorOf(descriptorSchema().decode(b));
+  return descriptorOf(descriptorSchema().decodeWithin(b, DEFAULT_MAX_DEPTH));
 }
 
 /** The Descriptor in the JSON form. */

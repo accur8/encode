@@ -13,6 +13,7 @@
 // A field's name is not on the wire: the writer and the reader hold the same schema hash, which says they agree
 // on the fields and their order.
 
+import { sharedMaxDepth, tooDeep } from "./depth.js";
 import { EncodeError, Json, MAX_DURATION_MILLIS, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson, timestampWritten } from "./prims.js";
 
 const encoder = new TextEncoder();
@@ -267,15 +268,67 @@ export class Writer {
   }
 }
 
-/** Reader reads the values of one message in the order the message's schema has them. */
+/** Reader reads the values of one message in the order the message's schema has them.
+ *
+ * The reader counts the arrays and maps that are open, by the values each has left, and refuses one that opens past the
+ * limit (MarshalConfig.maxDepth): the code that calls a Reader calls itself for each level of a type that holds itself.
+ */
 export class Reader {
   private readonly view: DataView;
   /** @internal Where the next value starts: a transcoder reads and copies by position (transcode.ts). */
   i = 0;
+  // The values not read yet of the innermost container. A value read takes one from left and does nothing else, so left
+  // goes below zero when the container has ended and values after it have been read: each of those is the container's
+  // around it, and open puts that right before the next container opens.
+  private left = 0;
+  // left of each container around the innermost, the outermost first
+  private readonly outer: number[] = [];
+  // how many containers are open around the reader, which it does not close (inner)
+  private around = 0;
+  private limit = sharedMaxDepth();
 
+  /** A reader held to the shared context's maxDepth. */
   /** @internal b: the message. */
   constructor(readonly b: Uint8Array) {
     this.view = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  }
+
+  /** @internal A reader held to a context's maxDepth. */
+  static within(b: Uint8Array, limit: number): Reader {
+    const r = new Reader(b);
+    r.limit = limit;
+    return r;
+  }
+
+  /** @internal How many containers are open: right when one has just opened, and until a value is read. */
+  depth(): number {
+    return this.around + this.outer.length;
+  }
+
+  /** @internal A reader of b from i on, of a value that has `depth` containers open around it: they count toward the
+   * limit, and the reader does not close them.
+   */
+  inner(b: Uint8Array, i: number, depth: number): Reader {
+    const r = Reader.within(b, this.limit);
+    r.i = i;
+    r.around = depth;
+    return r;
+  }
+
+  /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One past
+   * the limit is refused, and the reader is left at its opening.
+   */
+  private open(n: number, at: number): void {
+    const outer = this.outer;
+    while (this.left <= 0 && outer.length > 0) this.left += outer.pop()!;
+    if (this.around + outer.length >= this.limit) {
+      this.i = at;
+      throw tooDeep(this.limit, at);
+    }
+    this.left--; // the container is a value of the one around it, which stays open however few that one has left
+    if (n === 0) return;
+    outer.push(this.left);
+    this.left = n;
   }
 
   /** What the next value on the wire is, for an error to say. */
@@ -309,6 +362,7 @@ export class Reader {
   nil(): boolean {
     if (this.b[this.i] !== 0xc0) return false;
     this.i++;
+    this.left--;
     return true;
   }
 
@@ -316,6 +370,7 @@ export class Reader {
     const c = this.b[this.i];
     if (c !== 0xc2 && c !== 0xc3) throw this.not("a boolean");
     this.i++;
+    this.left--;
     return c === 0xc3;
   }
 
@@ -328,10 +383,12 @@ export class Reader {
     if (c === undefined) throw this.not("an integer");
     if (c < 0x80) {
       this.i++;
+      this.left--;
       return c;
     }
     if (c >= 0xe0) {
       this.i++;
+      this.left--;
       return c - 0x100;
     }
     if (c < 0xcc || c > 0xd3) throw this.not("an integer");
@@ -351,6 +408,7 @@ export class Reader {
     } else if (c <= 0xcf) v = size === 1 ? b[at]! : size === 2 ? this.view.getUint16(at) : this.view.getUint32(at);
     else v = size === 1 ? this.view.getInt8(at) : size === 2 ? this.view.getInt16(at) : this.view.getInt32(at);
     this.i += 1 + size;
+    this.left--;
     return v;
   }
 
@@ -362,6 +420,7 @@ export class Reader {
     const v = c === 0xcf ? this.view.getBigUint64(this.i + 1) : this.view.getBigInt64(this.i + 1);
     if (v > INT64_MAX) throw new EncodeError(`the integer ${v} at byte ${this.i} is past the largest Int`);
     this.i += 9;
+    this.left--;
     return v;
   }
 
@@ -378,6 +437,7 @@ export class Reader {
     const from = this.i;
     if (b.length - from < n) throw new EncodeError(`the message ends inside a string of ${n} bytes at byte ${from}`);
     this.i = from + n;
+    this.left--;
     // A short string of ASCII is made from its chars in one call, which is several times faster than a
     // decoder's call.
     if (n <= 32) {
@@ -401,6 +461,7 @@ export class Reader {
     if (this.b.length - this.i < n) throw new EncodeError(`the message ends inside ${n} bytes at byte ${this.i}`);
     const out = this.b.slice(this.i, this.i + n);
     this.i += n;
+    this.left--;
     return out;
   }
 
@@ -408,6 +469,14 @@ export class Reader {
    * so a reader never allocates for a count the message cannot back.
    */
   arrayLen(): number {
+    const at = this.i;
+    const n = this.arrayOpening();
+    this.open(n, at);
+    return n;
+  }
+
+  /** arrayLen, the array not counted: open is next. */
+  private arrayOpening(): number {
     const c = this.b[this.i];
     if (c === undefined) throw this.not("an array");
     let n: number;
@@ -433,6 +502,7 @@ export class Reader {
   mapLen(): number {
     const c = this.b[this.i];
     if (c === undefined) throw this.not("a map");
+    const at = this.i;
     let n: number;
     if ((c & 0xf0) === 0x80) {
       n = c & 0x0f;
@@ -441,6 +511,7 @@ export class Reader {
     else if (c === 0xdf) n = this.lengthOf(4, "a map");
     else throw this.not("a map");
     if (n > (this.b.length - this.i) / 2) throw new EncodeError(`a map of ${n} entries at byte ${this.i}, and the message has ${this.b.length - this.i} bytes left`);
+    this.open(2 * n, at);
     return n;
   }
 
@@ -474,21 +545,25 @@ export class Reader {
   }
 
   /** Reads past one value of any type the msgpack form has. The values still to be read past are a count and not
-   * calls inside calls, so a value nested deep does not use the call stack.
+   * calls inside calls, so a value nested deep does not use the call stack. One that nests past the limit is refused, as
+   * by any read.
    */
   skip(): void {
-    for (let left = 1; left > 0; left--) {
+    for (let unread = 1; unread > 0; unread--) {
       const c = this.b[this.i];
       if (c === undefined) throw this.not("a value");
-      if (c < 0x80 || c >= 0xe0 || c === 0xc0 || c === 0xc2 || c === 0xc3) this.i++;
-      else if (c >= 0xcc && c <= 0xd3) this.bigInt();
+      if (c < 0x80 || c >= 0xe0 || c === 0xc0 || c === 0xc2 || c === 0xc3) {
+        this.i++;
+        this.left--;
+      } else if (c >= 0xcc && c <= 0xd3) this.bigInt();
       else if ((c & 0xe0) === 0xa0 || (c >= 0xd9 && c <= 0xdb)) this.str();
       else if (c >= 0xc4 && c <= 0xc6) {
         const n = this.lengthOf(1 << (c - 0xc4), "bytes");
         if (this.b.length - this.i < n) throw new EncodeError(`the message ends inside ${n} bytes at byte ${this.i}`);
         this.i += n;
-      } else if ((c & 0xf0) === 0x90 || c === 0xdc || c === 0xdd) left += this.arrayLen();
-      else if ((c & 0xf0) === 0x80 || c === 0xde || c === 0xdf) left += 2 * this.mapLen();
+        this.left--;
+      } else if ((c & 0xf0) === 0x90 || c === 0xdc || c === 0xdd) unread += this.arrayLen();
+      else if ((c & 0xf0) === 0x80 || c === 0xde || c === 0xdf) unread += 2 * this.mapLen();
       else throw this.not("a value");
     }
   }
@@ -502,10 +577,11 @@ export class Reader {
     const at = this.i;
     let count: number;
     try {
-      count = this.arrayLen();
+      count = this.arrayOpening();
     } catch {
       throw this.not("a Num: an array of the coefficient and the scale");
     }
+    this.open(count, at);
     if (count !== 2) throw new EncodeError(`the array of ${count} at byte ${at} is not a Num: a Num is the coefficient and the scale`);
     return this.coefficientScale(at, "Num");
   }
@@ -527,6 +603,7 @@ export class Reader {
       for (let k = from; k < from + n; k++) hex += b[k]!.toString(16).padStart(2, "0");
       coefficient = BigInt.asIntN(n * 8, BigInt("0x" + hex));
       this.i = from + n;
+      this.left--;
     } else coefficient = this.bigInt();
     const scale = this.bigInt();
     if (scale > 2147483647n || scale < -2147483648n) throw new EncodeError(`the ${what} at byte ${at}: the scale ${scale} is past what a scale holds, 32 bits`);
@@ -568,10 +645,11 @@ export class Reader {
     const at = this.i;
     let count: number;
     try {
-      count = this.arrayLen();
+      count = this.arrayOpening();
     } catch {
       throw this.not("a Money: an array of the coefficient, the scale and the currency");
     }
+    this.open(count, at);
     if (count !== 3) throw new EncodeError(`the array of ${count} at byte ${at} is not a Money: a Money is the coefficient, the scale and the currency`);
     const amount = this.coefficientScale(at, "Money");
     const codeAt = this.i;
