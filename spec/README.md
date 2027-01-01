@@ -231,6 +231,9 @@ descriptor (section 8). A file is a list of groups, and a group is one type:
     deep         messages that nest as deep as the max depth lets one, or are wide, and are read; and ones that nest
                  deeper, and the end of the error. Each is given by a rule and not written out (vectors/README.md)
 
+`vectors/limits/` holds descriptors, and pairs of them, that are at a limit of section 8 or 10 and are taken, or are past
+one and are refused, each given by a rule (vectors/README.md).
+
 A library passes a value when the library reads the JSON into the value, writes the msgpack bytes given, reads
 those bytes back, and writes the JSON given. A library passes a refusal when the library refuses the input and
 the error starts with the place given.
@@ -318,6 +321,31 @@ by what the name declares (an `Over` by the carrier's text), a name is put in lo
 met inside itself is written `^n`. A descriptor's schema hash is the hash of that text, so two descriptors that
 differ only in names' letter case, in type names, in defaults or in aliases have one hash.
 
+**What a descriptor may cost.** A server reads a descriptor from a caller it has not authorized yet (section 11), and a
+descriptor of a few kilobytes can describe a great deal: the canonical text writes a type out at each place the type is
+used, so a type with two fields of the type before it, which has two fields of the type before that, doubles the text
+with each. 32 such types are 6 KB, and a text of 56 GB. So every library refuses a descriptor past these limits, with one
+error, and refuses it before it has done the work. `R` is the root's name, and `P` the place, which may be many:
+
+| What | Limit | The error |
+|---|---|---|
+| the canonical text, in bytes, held while it is written | *max schema text* (section 11), 65,536 when nothing is set | `R: the canonical text is longer than the limit of 65536 bytes` |
+| the defaults of the schema, all told | max schema text | `P: the schema's defaults are longer than the limit of 65536, each record in them filled` |
+| the types open at once | 64 | `P: the types nest deeper than the limit of 64` |
+| how deep the descriptor nests as a message, in either form | 100 levels (section 3) | `P: the message nests deeper than the limit of 100 levels at byte 4096` |
+| how deep a default nests, each record in it filled | 100 levels | `P: the default nests deeper than the limit of 100 levels, each record in it filled` |
+| the name of a declared type | 256 bytes | `the descriptor declares a type with a name of 257 bytes, and the limit is 256` |
+
+- A type is open while a type inside it is compiled, or is written in the text: a record, an enum, a list, a `Map`, a
+  union, a `T?` and the type at the end are each one, and a type over a carrier is one more where the library first meets
+  it. A case's fields are not one of their own.
+- A default that holds a record is filled with the defaults of the fields it leaves out, so a default of two bytes,
+  `{}`, can be large, and one that fills the next can double with each. A default's size is the length of its text, one
+  for each field of each record in it, and the size of each default that fills a field of those records.
+
+Only max schema text can be set. The others are far past any model: of the 658 schemas in godev on 2026-12-31 the
+longest text is 4,837 bytes, the deepest has 13 types open, and the longest name is 32 bytes.
+
 Not settled:
 
 1. (Settled: a union's members are numbered by name, section 2.)
@@ -384,6 +412,18 @@ may nest deeper than the writer's. A record or an enum the model renames is stil
 that holds it; a union's member is matched by the name of the member's type, so a member whose type is renamed
 is a member taken out and another put in.
 
+Two schemas are refused, as a pair, where comparing them would cost much more than they are long. Each pair of types met
+is compared apart from the others, so the cost can be the one schema's types times the other's:
+
+- A plan of two schemas takes at most 64 steps for each byte of max schema text (section 11), 4,194,304 when nothing
+  is set: `the two schemas take more than the limit of 4194304 steps to compare`. A step is a type compared or a byte of
+  a name compared; a pair of types, and each field name, alias, case and member of the two, is 32.
+- No more than 64 types are open at once (section 8), in the plan or in a type compared, with the error of section 8.
+
+The writer's defaults that a transcoder puts in the place of nils come to at most 1,048,576 bytes in a message, and 16
+more for each byte of the message: a nil is one byte, and a default may be as long as max schema text. Past that the
+message is refused: `P: the writer's defaults are longer than the limit of 1049000 bytes in this message`.
+
 How a reader comes to hold the writer's descriptor is section 11.
 
 ## 11. The marshal context and the schema registry
@@ -418,11 +458,14 @@ The context looks for the schema of a hash in this order:
 4. the resolver.
 
 A schema the resolver answers is kept for the life of the process: the descriptor of a hash does not change. A
-descriptor a caller sends is untrusted input and is kept in a cache of at most 4096 schemas. The context also keeps
-each transcoder it makes, one per pair of hashes, in a cache of at most 4096. Neither cache evicts: when one is
+descriptor a caller sends is untrusted input and is kept in a cache of at most 4096 schemas and 8 MB (8,388,608 bytes), a
+schema counted as the bytes of its descriptor and of its canonical text. The context also keeps each transcoder it
+makes, one per pair of hashes, in a cache of at most 4096 and 8 MB, a transcoder counted as its two schemas and 32 bytes
+for each part of its plan. Neither cache evicts: when one is
 full, the context compiles the sent descriptor or makes the transcoder for the call at hand and does not keep it,
-and what the cache holds stays for the life of the process. Every library has the two caps, Go `maxSentSchemas`,
-Scala `MarshalContext.maxSentSchemas`, Java and TypeScript `MAX_SENT_SCHEMAS`. A resolver that fails, or passes the
+and what the cache holds stays for the life of the process. Every library has the two caps, Go `maxSentSchemas` and
+`maxSentBytes`, Scala `MarshalContext.maxSentSchemas` and `maxSentBytes`, Java and TypeScript `MAX_SENT_SCHEMAS` and
+`MAX_SENT_BYTES`. A resolver that fails, or passes the
 context's timeout, is the same as one that answers unknown, and its failure is named in any refusal
 that follows. A server that finds no schema of a caller's hash asks the caller for its descriptors, as it did
 before there was a registry.
@@ -449,18 +492,27 @@ most *seen every* for any running program.
 | timeout | how long one call to the resolver may take | 5 seconds |
 | seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
 | max depth | how many levels deep a message may nest (sections 3 and 4): 1 to 2,048. A value below or above is refused where it is set, so no setting passes the maximum | 1,000 |
+| max schema text | how many bytes long a schema's canonical text may be, and the schema's defaults (section 8): 1 to 1,048,576. A value below or above is refused where it is set, so no setting passes the maximum | 65,536 |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 
 *Max depth* is there because a reader calls itself for each level of a type that holds itself, and the sender chooses
 how many. A program changes it on its marshal context. A message the context reads is held to the context's own; a
 reader made with no context (a reader by itself, a codec's decode, in either form) is held to the shared context's. A
-descriptor is held to the default, whatever the setting, so a program that sets a low one still reads schemas.
+descriptor is held to 100 levels (section 8), whatever the setting, so a program that sets a low one still reads schemas.
+
+*Max schema text* is there because the canonical text is made whole to be hashed, and a caller's descriptor chooses how
+long. A schema the context compiles, its own, a caller's or the resolver's, is held to the context's setting; one
+compiled with no context is held to the shared context's. The schema of the type `Descriptor` is held to the default,
+whatever the setting.
 
 | | Go | Scala | Java | TypeScript |
 |---|---|---|---|---|
-| the setting | `MarshalConfig.MaxDepth`, 0 for the default | `MarshalConfig.maxDepth` | `MarshalConfig.withMaxDepth` | `MarshalConfig.maxDepth` |
-| the default | `DefaultMaxDepth` | `MarshalConfig.defaultMaxDepth` | `MarshalConfig.DEFAULT_MAX_DEPTH` | `DEFAULT_MAX_DEPTH` |
-| the maximum | `MaxDepthLimit` | `MarshalConfig.maxDepthLimit` | `MarshalConfig.MAX_DEPTH_LIMIT` | `MAX_DEPTH_LIMIT` |
+| max depth | `MarshalConfig.MaxDepth`, 0 for the default | `MarshalConfig.maxDepth` | `MarshalConfig.withMaxDepth` | `MarshalConfig.maxDepth` |
+| its default | `DefaultMaxDepth` | `MarshalConfig.defaultMaxDepth` | `MarshalConfig.DEFAULT_MAX_DEPTH` | `DEFAULT_MAX_DEPTH` |
+| its maximum | `MaxDepthLimit` | `MarshalConfig.maxDepthLimit` | `MarshalConfig.MAX_DEPTH_LIMIT` | `MAX_DEPTH_LIMIT` |
+| max schema text | `MarshalConfig.MaxSchemaText`, 0 for the default | `MarshalConfig.maxSchemaText` | `MarshalConfig.withMaxSchemaText` | `MarshalConfig.maxSchemaText` |
+| its default | `DefaultMaxSchemaText` | `MarshalConfig.defaultMaxSchemaText` | `MarshalConfig.DEFAULT_MAX_SCHEMA_TEXT` | `DEFAULT_MAX_SCHEMA_TEXT` |
+| its maximum | `MaxSchemaTextLimit` | `MarshalConfig.maxSchemaTextLimit` | `MarshalConfig.MAX_SCHEMA_TEXT_LIMIT` | `MAX_SCHEMA_TEXT_LIMIT` |
 | a value refused | `NewMarshalContext` and `Configure` panic | an `IllegalArgumentException` | an `IllegalArgumentException` | a `RangeError` |
 
 **Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala and Java

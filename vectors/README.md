@@ -42,6 +42,24 @@ in test/transcode.test.ts.
     resolve/depth.json    a message as deep as the max depth and one deeper, and a writer's default that nests
     resolve/aliases.json  a field renamed under an alias, read either way; the pairs an alias cannot settle
 
+limits/ holds what a descriptor may cost (spec/README.md, sections 8 and 10), at each limit and past it, for the default
+max schema text. A descriptor there is a list of parts, as the messages of `deep` are, and in a part that has `times`,
+`{i}` is the number of the repetition, from 0, and `{i+1}` the next:
+
+    {"about": "65 records", "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"T{i}\", ... T{i+1} ...", "times": 64}, ...]}
+
+With `hash`, the descriptor is compiled and has that schema hash. With `refused`, it is refused, and the error ends with
+`refused`, for the place before it can be long. Every library runs them: Go in schema_limits_test.go, Scala and Java in
+SchemaLimitsTest, TypeScript in test/schema_limits.test.ts.
+
+    limits/descriptors.json   the canonical text, the types open at once, a descriptor and a default that nest deep, a
+                              type's name, and the defaults of a schema
+    limits/pairs.json         a writer's descriptor and a reader's: what two schemas take to compare, how deep the plan
+                              goes, and in `messages` the writer's defaults in the place of nils
+
+A limit is there so that a small descriptor is refused early. A new vector past a limit is first tried small, with the
+limit set low: one that is not refused can take all the memory of the machine that runs the tests.
+
 ENCODE_PRINT_VECTORS=1 prints what the library makes of each vector in place of holding the library to the file:
 the way to see the bytes of a new vector, which are then checked by hand against the spec before the vector is
 kept.

@@ -1,0 +1,137 @@
+[
+  {
+    "about": "a canonical text as long as the limit, 65,536 bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "x", "times": 65524}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "2eba45b6ee55d3a1f3bdffb5c94510a6d7f58b509ce0018a6cae276d7e89d2c6"
+  },
+  {
+    "about": "one byte longer",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "x", "times": 65525}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R: the canonical text is longer than the limit of 65536 bytes"
+  },
+  {
+    "about": "the limit is of bytes and not of characters: 32,762 characters of two bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "é", "times": 32762}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "ec1de768470ae7b5e8ee331f261d6a2d2d0cc1790d4c57e636f7796b12008aad"
+  },
+  {
+    "about": "one character of two bytes more",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "é", "times": 32763}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R: the canonical text is longer than the limit of 65536 bytes"
+  },
+  {
+    "about": "11 types, each of two fields of the one before: a text of 26,611 bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Int\"}]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 10}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T10\"}}"}],
+    "hash": "98d6bc326ca9cb8e7f66482fc8f8ccd577e721c992c93ca7176547f81376e479"
+  },
+  {
+    "about": "32 types, whose text would be 56 GB",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Int\"}]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 31}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T31\"}}"}],
+    "refused": "T31: the canonical text is longer than the limit of 65536 bytes"
+  },
+  {
+    "about": "64 records, each holding the next: as many types open at once as may be",
+    "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"T{i}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i+1}\"}}]}},", "times": 63}, {"text": "{\"name\":\"T63\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T0\"}}"}],
+    "hash": "3f9ff384473aaf1ffabf2eef960e959a804ab9f1bbbee3e668073fc51a373ea3"
+  },
+  {
+    "about": "65 records",
+    "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"T{i}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i+1}\"}}]}},", "times": 64}, {"text": "{\"name\":\"T64\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T0\"}}"}],
+    "refused": "T63.a: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "5,000 records",
+    "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"T{i}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i+1}\"}}]}},", "times": 4999}, {"text": "{\"name\":\"T4999\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T0\"}}"}],
+    "refused": "T63.a: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "62 lists, each the element of the one around it, in a record",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":"}, {"text": "{\"case\":\"List\",\"of\":", "times": 62}, {"text": "\"Str\""}, {"text": "}", "times": 62}, {"text": "}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "62f469e7e15fb41b41f2be258c76541da205907d05c83dc16f6af375c9778acd"
+  },
+  {
+    "about": "63 lists",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":"}, {"text": "{\"case\":\"List\",\"of\":", "times": 63}, {"text": "\"Str\""}, {"text": "}", "times": 63}, {"text": "}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.a: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "94 lists: a descriptor that nests 100 levels is read",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":"}, {"text": "{\"case\":\"List\",\"of\":", "times": 94}, {"text": "\"Str\""}, {"text": "}", "times": 94}, {"text": "}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.a: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "95 lists: one level more is refused as it is read",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":"}, {"text": "{\"case\":\"List\",\"of\":", "times": 95}, {"text": "\"Str\""}, {"text": "}", "times": 95}, {"text": "}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "the message nests deeper than the limit of 100 levels at byte 1953"
+  },
+  {
+    "about": "5,000 lists",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":"}, {"text": "{\"case\":\"List\",\"of\":", "times": 5000}, {"text": "\"Str\""}, {"text": "}", "times": 5000}, {"text": "}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "the message nests deeper than the limit of 100 levels at byte 1953"
+  },
+  {
+    "about": "63 types, each over the next, and a record",
+    "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"O{i}\",\"is\":{\"case\":\"Over\",\"carrier\":{\"case\":\"Named\",\"name\":\"O{i+1}\"}}},", "times": 63}, {"text": "{\"name\":\"O63\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"O0\"}}"}],
+    "hash": "d29e0e5c29a23a793a257a4a4cd310c89940266e9e8bc79e49eecc3b0479b9ba"
+  },
+  {
+    "about": "64 types, each over the next, and a record",
+    "descriptor": [{"text": "{\"types\":["}, {"text": "{\"name\":\"O{i}\",\"is\":{\"case\":\"Over\",\"carrier\":{\"case\":\"Named\",\"name\":\"O{i+1}\"}}},", "times": 64}, {"text": "{\"name\":\"O64\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"O0\"}}"}],
+    "refused": "O63: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "a chain of 63 records whose end is met first: the text nests deeper than the compiler goes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 62}, {"text": ",{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T31\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T62\"}}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "90a3a908520de41f0284b70c231832dec060fcfb09b6b00c4fa35e03ce33e39f"
+  },
+  {
+    "about": "a chain of 64 records whose end is met first",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 63}, {"text": ",{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T31\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T63\"}}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R: the types nest deeper than the limit of 64"
+  },
+  {
+    "about": "a type's name of 256 bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\""}, {"text": "é", "times": 128}, {"text": "\",\"is\":{\"case\":\"Record\",\"fields\":[]}}],\"root\":{\"case\":\"Named\",\"name\":\""}, {"text": "é", "times": 128}, {"text": "\"}}"}],
+    "hash": "d29e0e5c29a23a793a257a4a4cd310c89940266e9e8bc79e49eecc3b0479b9ba"
+  },
+  {
+    "about": "a type's name of 257 bytes",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\""}, {"text": "x", "times": 257}, {"text": "\",\"is\":{\"case\":\"Record\",\"fields\":[]}}],\"root\":{\"case\":\"Named\",\"name\":\""}, {"text": "x", "times": 257}, {"text": "\"}}"}],
+    "refused": "the descriptor declares a type with a name of 257 bytes, and the limit is 256"
+  },
+  {
+    "about": "a default as long as the limit, its quotes with it",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Str\",\"default\":{\"value\":\""}, {"text": "x", "times": 65534}, {"text": "\"}}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "76baa4fec46c9d0170e312a5713a98d1c8bb71a747f4d0e9edbc8fe918d2b299"
+  },
+  {
+    "about": "a default one byte longer",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Str\",\"default\":{\"value\":\""}, {"text": "x", "times": 65535}, {"text": "\"}}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.a: the schema's defaults are longer than the limit of 65536, each record in them filled"
+  },
+  {
+    "about": "12 fields of the record itself, each with the default {}: a default is filled with those before it, (2 + 12) * (2^12 - 1) = 57,330 all told",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"f0\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}"}, {"text": ",{\"name\":\"f{i+1}\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}", "times": 11}, {"text": "]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "099b44fa3beec7d1a39648465371bfe50737dc8b1bb9c8b94934be8ab471bc77"
+  },
+  {
+    "about": "60 such fields",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"f0\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}"}, {"text": ",{\"name\":\"f{i+1}\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":{}}}", "times": 59}, {"text": "]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.f10: the schema's defaults are longer than the limit of 65536, each record in them filled"
+  },
+  {
+    "about": "a default of 50 records, each in the one before, the innermost filled with a default of 50",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":"}, {"text": "{\"a\":", "times": 49}, {"text": "{}"}, {"text": "}", "times": 49}, {"text": "}},{\"name\":\"b\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":"}, {"text": "{\"a\":", "times": 49}, {"text": "{}"}, {"text": "}", "times": 49}, {"text": "}}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "hash": "1d31964d0746451068957518980eda5812e7dee023ab2af19c5cfd834c4875b7"
+  },
+  {
+    "about": "filled with a default of 51",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":"}, {"text": "{\"a\":", "times": 50}, {"text": "{}"}, {"text": "}", "times": 50}, {"text": "}},{\"name\":\"b\",\"type\":{\"case\":\"Union\",\"members\":[{\"case\":\"Named\",\"name\":\"R\"},\"Null\"]},\"default\":{\"value\":"}, {"text": "{\"a\":", "times": 49}, {"text": "{}"}, {"text": "}", "times": 49}, {"text": "}}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.b: the default nests deeper than the limit of 100 levels, each record in it filled"
+  },
+  {
+    "about": "a default of 500 empty records of 200 fields",
+    "descriptor": [{"text": "{\"types\":[{\"name\":\"W\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"f0\",\"type\":{\"case\":\"Union\",\"members\":[\"Int\",\"Null\"]}}"}, {"text": ",{\"name\":\"f{i+1}\",\"type\":{\"case\":\"Union\",\"members\":[\"Int\",\"Null\"]}}", "times": 199}, {"text": "]}},{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"List\",\"of\":{\"case\":\"Named\",\"name\":\"W\"}},\"default\":{\"value\":[{}"}, {"text": ",{}", "times": 499}, {"text": "]}}]}}"}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
+    "refused": "R.a: the schema's defaults are longer than the limit of 65536, each record in them filled"
+  }
+]
