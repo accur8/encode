@@ -25,9 +25,11 @@ type vectorGroup struct {
 		Reads   []json.RawMessage `json:"reads"`
 	} `json:"values"`
 	Refused []struct {
-		JSON    json.RawMessage `json:"json"`
-		Msgpack string          `json:"msgpack"`
-		At      string          `json:"at"`
+		JSON json.RawMessage `json:"json"`
+		// Text is a text for the JSON reader that is not JSON, in place of JSON.
+		Text    string `json:"text"`
+		Msgpack string `json:"msgpack"`
+		At      string `json:"at"`
 	} `json:"refused"`
 }
 
@@ -140,6 +142,8 @@ func TestVectors(t *testing.T) {
 						t.Fatalf("%s: refused %d: %v", where, i, herr)
 					}
 					_, err = s.Decode(b)
+				} else if r.Text != "" {
+					_, err = s.DecodeJSON([]byte(r.Text), RefuseUnknown)
 				} else {
 					_, err = s.DecodeJSON(r.JSON, RefuseUnknown)
 				}

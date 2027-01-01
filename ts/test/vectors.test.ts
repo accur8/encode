@@ -31,7 +31,9 @@ const fileSchema = compile({
     { name: "Held", is: { kind: "Record", fields: [{ name: "json", type: json }, { name: "msgpack", type: str }, { name: "reads", type: { kind: "List", of: json }, default: new Json("[]") }] } },
     {
       name: "Refused",
-      is: { kind: "Record", fields: [{ name: "json", type: json, default: new Json("null") }, { name: "msgpack", type: { kind: "Union", members: [str, { kind: "Null" }] } }, { name: "at", type: str }] },
+      is: { kind: "Record", fields: [{ name: "json", type: json, default: new Json("null") }, { name: "msgpack", type: { kind: "Union", members: [str, { kind: "Null" }] } }, { name: "at", type: str },
+        // text: a text for the JSON reader that is not JSON, in place of json
+        { name: "text", type: { kind: "Union", members: [str, { kind: "Null" }] } }] },
     },
   ],
 });
@@ -89,9 +91,9 @@ for (const file of files) {
         reads.forEach((other, j) => assert.equal(hex(s.encode(s.decodeJson((other as Json).text))), hex(packed), `value ${i} read ${j}`));
       });
       (group[5] as Value[]).forEach((refused, i) => {
-        const [text, msgpack, at] = (refused as Rec).fields as [Json, string | null, string];
+        const [json, msgpack, at, text] = (refused as Rec).fields as [Json, string | null, string, string | null];
         assert.throws(
-          () => (msgpack !== null ? s.decode(unhex(msgpack)) : s.decodeJson(text.text)),
+          () => (msgpack !== null ? s.decode(unhex(msgpack)) : s.decodeJson(text ?? json.text)),
           (e: unknown) => {
             assert.ok(e instanceof EncodeError, `refused ${i}: ${String(e)}`);
             assert.ok(e.message.startsWith(at), `refused ${i}: ${e.message}; want an error at "${at}"`);

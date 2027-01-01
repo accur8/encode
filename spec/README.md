@@ -216,8 +216,8 @@ descriptor (section 8). A file is a list of groups, and a group is one type:
     text, hash   the canonical text and the schema hash a library makes from the descriptor
     values       each a value in the JSON form as a writer writes the value, and the value's msgpack bytes in hex;
                  and other JSON texts a reader reads to the same value
-    refused      each an input, in JSON or in msgpack, that a reader refuses, and where the error says the
-                 problem is
+    refused      each an input that a reader refuses, and where the error says the problem is. The input is a
+                 JSON value, a text that is not JSON, or msgpack
 
 A library passes a value when the library reads the JSON into the value, writes the msgpack bytes given, reads
 those bytes back, and writes the JSON given. A library passes a refusal when the library refuses the input and

@@ -8,6 +8,9 @@ by the type's descriptor, with values of the type in both forms and inputs a rea
     shapes.json    a record with defaults, a list and a Map; enums; a record that holds itself; unions
     aliases.json   a field read in JSON under its aliases; the descriptors a library refuses for an alias
 
+An input of `refused` is `json`, a JSON value; or `text`, a string that holds the text given to the JSON reader,
+for a text that is not JSON; or `msgpack`, in hex. `at` is what the error starts with.
+
 A group of a file here may instead hold `refusedDescriptor`, and then nothing but its descriptor: the error,
 whole, with which a library refuses to compile the descriptor.
 

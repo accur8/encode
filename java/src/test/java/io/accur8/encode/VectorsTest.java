@@ -28,7 +28,9 @@ class VectorsTest {
           new Declared("Held", new RecordShape(
               new Field("json", Type.JSON), new Field("msgpack", Type.STR), new Field("reads", new Type.List(Type.JSON), "[]"))),
           new Declared("Refused", new RecordShape(
-              new Field("json", Type.JSON, "null"), new Field("msgpack", Type.nullable(Type.STR)), new Field("at", Type.STR)))),
+              new Field("json", Type.JSON, "null"), new Field("msgpack", Type.nullable(Type.STR)), new Field("at", Type.STR),
+              // text: a text for the JSON reader that is not JSON, in place of json
+              new Field("text", Type.nullable(Type.STR))))),
       new Type.List(new Type.Named("Group"))));
 
   @TestFactory
@@ -67,7 +69,7 @@ class VectorsTest {
     for (var refused : records(group.get(5))) {
       String at = (String) refused.get(2);
       Object packed = refused.get(1);
-      String input = packed != null ? (String) packed : jsonText(refused.get(0));
+      String input = packed != null ? (String) packed : refused.get(3) instanceof String text ? text : jsonText(refused.get(0));
       String error = assertThrows(EncodeException.class,
           () -> { if (packed != null) s.decode(unhex(input)); else s.decodeJson(utf8(input)); }, input).getMessage();
       assertTrue(error.startsWith(at), input + ": " + error + "; want an error at \"" + at + "\"");
