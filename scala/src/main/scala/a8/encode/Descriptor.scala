@@ -197,6 +197,22 @@ object Schema {
     */
   private[encode] val maxTypeName = 256
 
+  private val nameRule = "a name is a letter or _, then letters, digits and _"
+
+  /** Whether a type, a field or a case may have the name: what the checkpoint language takes for one. The canonical
+    * text writes a name as it is, so one that held the text's own punctuation would give two schemas one text, and one
+    * hash (spec/README.md, section 2).
+    */
+  private def isName(s: String): Boolean = {
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && c >= '0' && c <= '9')) return false
+      i += 1
+    }
+    i > 0
+  }
+
   /** How many levels deep a descriptor may nest as a message, in either form, and a default with each record in it filled,
     * whatever the context's maxDepth: a caller of a server sends a descriptor, and it is read on a thread's stack. Only
     * a type written inside another nests a descriptor, as a list of lists does, and not one that is named: a descriptor
@@ -362,6 +378,7 @@ object Schema {
         if (t.name.isEmpty) throw new EncodeException("the descriptor declares a type with no name")
         val bytes = utf8Length(t.name)
         if (bytes > maxTypeName) throw new EncodeException(s"the descriptor declares a type with a name of $bytes bytes, and the limit is $maxTypeName")
+        if (!isName(t.name)) throw new EncodeException("the descriptor declares a type named \"" + t.name + "\", which is not a name: " + nameRule)
         val lower = t.name.toLowerCase(java.util.Locale.ROOT)
         declared.get(lower).foreach(other => throw new EncodeException(s"the descriptor declares ${other.name} and ${t.name}, which are one name"))
         if (Type.words.exists(_.equalsIgnoreCase(t.name))) throw new EncodeException(s"the descriptor declares ${t.name}, which is a type's own word")
@@ -506,6 +523,7 @@ object Schema {
           while (it.hasNext) {
             val k = it.next()
             if (k.name.isEmpty || !seen.add(k.name.toLowerCase(java.util.Locale.ROOT))) throw new EncodeException(decl.name + ": the case \"" + k.name + "\" is declared twice, or has no name")
+            if (!isName(k.name)) throw new EncodeException(decl.name + ": the case \"" + k.name + "\" is not a name: " + nameRule)
             var record: Node = null
             if (k.fields.isDefined) {
               if (k.fields.get.isEmpty) throw new EncodeException(s"${decl.name}.${k.name}: a case that has fields has one field at the least")
@@ -530,6 +548,7 @@ object Schema {
         val f = fields(i)
         val lower = f.name.toLowerCase(java.util.Locale.ROOT)
         if (f.name.isEmpty || byLower.contains(lower)) throw new EncodeException(n.name + ": the field \"" + f.name + "\" is declared twice, or has no name")
+        if (!isName(f.name)) throw new EncodeException(n.name + ": the field \"" + f.name + "\" is not a name: " + nameRule)
         if (lower == "case") throw new EncodeException(s"${n.name}: case is not a field's name")
         val tpe = try compile(f.tpe) catch { case e: EncodeException => throw e.at(n.name + "." + f.name) }
         byLower(lower) = i

@@ -122,5 +122,55 @@
       {"json": {"target": {}}, "at": "Holder.target"},
       {"msgpack": "92c0920500", "at": "Holder.target"}
     ]
+  },
+  {
+    "about": "a field's name that would make one field the text of two",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "a:int,b", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"a:int,b\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a field's name that would say the field has a default",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "a?", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"a?\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a case's name that would make one case two",
+    "descriptor": {"types": [{"name": "E", "is": {"case": "Enum", "cases": [{"name": "a,b", "fields": null}]}}], "root": {"case": "Named", "name": "E"}},
+    "refusedDescriptor": "E: the case \"a,b\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a case's name that would say the case has fields",
+    "descriptor": {"types": [{"name": "E", "is": {"case": "Enum", "cases": [{"name": "a(x:int)", "fields": null}]}}], "root": {"case": "Named", "name": "E"}},
+    "refusedDescriptor": "E: the case \"a(x:int)\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "the name of a field of a case",
+    "descriptor": {"types": [{"name": "E", "is": {"case": "Enum", "cases": [{"name": "On", "fields": [{"name": "x:int,y", "type": "Int", "default": null, "aliases": null}]}]}}], "root": {"case": "Named", "name": "E"}},
+    "refusedDescriptor": "E.On: the field \"x:int,y\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a type's name that would make one member of a union two",
+    "descriptor": {"types": [{"name": "a=record{}|b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "a=record{}|b"}},
+    "refusedDescriptor": "the descriptor declares a type named \"a=record{}|b\", which is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a name that starts with a digit",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "1a", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"1a\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a name with a letter that is not ASCII, which libraries put in lower case each in a way of its own",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "İd", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"İd\" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a name with a space at its end",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "a ", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"a \" is not a name: a name is a letter or _, then letters, digits and _"
+  },
+  {
+    "about": "a name with a new line at its end",
+    "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "a\n", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "refusedDescriptor": "R: the field \"a\n\" is not a name: a name is a letter or _, then letters, digits and _"
   }
 ]

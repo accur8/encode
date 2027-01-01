@@ -8,7 +8,7 @@ import { sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter, member } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
 import { EncodeError, Json, at, placed } from "./prims.js";
-import { DefaultsRoom, MAX_DESCRIPTOR_DEPTH, MAX_OPEN_TYPES, MAX_TYPE_NAME, sharedMaxSchemaText, tooManyOpen, utf8Length } from "./schema_limits.js";
+import { DefaultsRoom, MAX_DESCRIPTOR_DEPTH, MAX_OPEN_TYPES, MAX_TYPE_NAME, isName, nameRule, sharedMaxSchemaText, tooManyOpen, utf8Length } from "./schema_limits.js";
 import { sha256Hex } from "./sha256.js";
 import { Value, read, readJson, write, writeJson } from "./values.js";
 
@@ -203,6 +203,7 @@ export function compileWithin(d: Descriptor, maxText: number, descriptorBytes: n
     if (!t.name) throw new EncodeError("the descriptor declares a type with no name");
     const bytes = utf8Length(t.name);
     if (bytes > MAX_TYPE_NAME) throw new EncodeError(`the descriptor declares a type with a name of ${bytes} bytes, and the limit is ${MAX_TYPE_NAME}`);
+    if (!isName(t.name)) throw new EncodeError(`the descriptor declares a type named "${t.name}", which is not a name: ${nameRule}`);
     const lower = t.name.toLowerCase();
     const other = declared.get(lower);
     if (other) throw new EncodeError(`the descriptor declares ${other.name} and ${t.name}, which are one name`);
@@ -335,6 +336,7 @@ export function compileWithin(d: Descriptor, maxText: number, descriptorBytes: n
     const seen = new Set<string>();
     const built = is.cases.map((k) => {
       if (!k.name || seen.has(k.name.toLowerCase())) throw new EncodeError(`${decl.name}: the case "${k.name}" is declared twice, or has no name`);
+      if (!isName(k.name)) throw new EncodeError(`${decl.name}: the case "${k.name}" is not a name: ${nameRule}`);
       seen.add(k.name.toLowerCase());
       let record: Node | undefined;
       if (k.fields) {
@@ -355,6 +357,7 @@ export function compileWithin(d: Descriptor, maxText: number, descriptorBytes: n
     declaredFields.forEach((f, i) => {
       const lower = (f.name ?? "").toLowerCase();
       if (!f.name || n.byLower.has(lower)) throw new EncodeError(`${n.name}: the field "${f.name}" is declared twice, or has no name`);
+      if (!isName(f.name)) throw new EncodeError(`${n.name}: the field "${f.name}" is not a name: ${nameRule}`);
       if (lower === "case") throw new EncodeError(`${n.name}: case is not a field's name`);
       const type = at(n.name + "." + f.name, () => compileType(f.type));
       n.byLower.set(lower, i);

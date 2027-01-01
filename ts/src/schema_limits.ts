@@ -22,6 +22,16 @@ export const MAX_OPEN_TYPES = 64;
  */
 export const MAX_TYPE_NAME = 256;
 
+export const nameRule = "a name is a letter or _, then letters, digits and _";
+
+/** Whether a type, a field or a case may have the name: what the checkpoint language takes for one. The canonical text
+ * writes a name as it is, so one that held the text's own punctuation would give two schemas one text, and one hash
+ * (spec/README.md, section 2).
+ */
+export function isName(s: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_]*$/.test(s);
+}
+
 /** How many levels deep a descriptor may nest as a message, in either form, and a default with each record in it filled,
  * whatever the context's maxDepth: a caller of a server sends a descriptor, and it is read on the call stack. Only a
  * type written inside another nests a descriptor, as a list of lists does, and not one that is named: a descriptor with

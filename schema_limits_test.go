@@ -194,17 +194,6 @@ func TestSchemaTextDefault(t *testing.T) {
 	}
 }
 
-// TestSchemaTextBytes: the limit is of bytes and not of characters.
-func TestSchemaTextBytes(t *testing.T) {
-	d := &Descriptor{Root: named("R"), Types: []Declared{record("R", field("é€", Type{Kind: TInt}))}}
-	size := len("record{é€:int}")
-	if _, err := compile(d, size); err != nil {
-		t.Error(err)
-	}
-	_, err := compile(d, size-1)
-	wantError(t, "a byte past", err, fmt.Sprintf(textRefusal, "R", size-1))
-}
-
 // TestMaxSchemaTextSetting: a context's setting holds for the schemas it compiles, and the shared one's for a schema
 // compiled with no context. The descriptor's own schema is read under any setting.
 func TestMaxSchemaTextSetting(t *testing.T) {
@@ -328,10 +317,10 @@ func TestOpenTypes(t *testing.T) {
 
 func TestTypeNameLimit(t *testing.T) {
 	d := func(name string) *Descriptor { return &Descriptor{Root: named(name), Types: []Declared{record(name)}} }
-	if _, err := Compile(d(strings.Repeat("é", maxTypeName/2))); err != nil {
+	if _, err := Compile(d(strings.Repeat("x", maxTypeName))); err != nil {
 		t.Error(err)
 	}
-	_, err := Compile(d(strings.Repeat("é", maxTypeName/2) + "a"))
+	_, err := Compile(d(strings.Repeat("x", maxTypeName+1)))
 	wantError(t, "a name too long", err, fmt.Sprintf("the descriptor declares a type with a name of %d bytes, and the limit is %d", maxTypeName+1, maxTypeName))
 }
 
