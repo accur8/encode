@@ -124,6 +124,22 @@
     ]
   },
   {
+    "about": "the marks checkpoint may put in a type's name, and the order they give a union's members",
+    "descriptor": {"types": [{"name": "ab", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}, {"name": "a_b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}, {"name": "a.b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}, {"name": "a-b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}, {"name": "a$b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}, {"name": "R", "is": {"case": "Record", "fields": [{"name": "pick", "type": {"case": "Union", "members": [{"case": "Named", "name": "ab"}, {"case": "Named", "name": "a_b"}, {"case": "Named", "name": "a.b"}, {"case": "Named", "name": "a-b"}, {"case": "Named", "name": "a$b"}]}, "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
+    "text": "record{pick:a$b=record{x:int}|a-b=record{x:int}|a.b=record{x:int}|a_b=record{x:int}|ab=record{x:int}}",
+    "hash": "224e87ff85bca9fee4936ee865beb8a5bd5235f81ec1ac8837bf032a62b3a97e",
+    "values": [
+      {"json": {"pick": {"a$b": {"x": 1}}}, "msgpack": "9192009101"},
+      {"json": {"pick": {"a-b": {"x": 1}}}, "msgpack": "9192019101"},
+      {"json": {"pick": {"a.b": {"x": 1}}}, "msgpack": "9192029101"},
+      {"json": {"pick": {"a_b": {"x": 1}}}, "msgpack": "9192039101"},
+      {"json": {"pick": {"ab": {"x": 1}}}, "msgpack": "9192049101"}
+    ],
+    "refused": [
+      {"msgpack": "9192059101", "at": "R.pick"}
+    ]
+  },
+  {
     "about": "a field's name that would make one field the text of two",
     "descriptor": {"types": [{"name": "R", "is": {"case": "Record", "fields": [{"name": "a:int,b", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "R"}},
     "refusedDescriptor": "R: the field \"a:int,b\" is not a name: a name is a letter or _, then letters, digits and _"
@@ -151,7 +167,7 @@
   {
     "about": "a type's name that would make one member of a union two",
     "descriptor": {"types": [{"name": "a=record{}|b", "is": {"case": "Record", "fields": [{"name": "x", "type": "Int", "default": null, "aliases": null}]}}], "root": {"case": "Named", "name": "a=record{}|b"}},
-    "refusedDescriptor": "the descriptor declares a type named \"a=record{}|b\", which is not a name: a name is a letter or _, then letters, digits and _"
+    "refusedDescriptor": "the descriptor declares a type named \"a=record{}|b\", which is not a name: a type's name is a letter or _, then letters, digits and _ . $ -"
   },
   {
     "about": "a name that starts with a digit",

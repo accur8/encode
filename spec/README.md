@@ -88,7 +88,7 @@ opaque type wraps:
   name are in the text.
 - There is no white space in a text.
 - A `name` is a letter of `a` to `z` or `_`, then letters, digits and `_`: a name of the checkpoint language, in lower
-  case. A library refuses a descriptor with any other (section 8). So a text is read in one way only, and two types that
+  case. A union's member may hold `.`, `$` and `-` too. A library refuses a descriptor with any other (section 8). So a text is read in one way only, and two types that
   are not the same on the wire do not have one text.
 
 Examples:
@@ -310,12 +310,13 @@ msgpack form like any other message. A library reads a descriptor with the libra
 - Every record and every enum is declared once in `types` and named where the record or enum is used. A type
   that holds itself names itself.
 - A name is written as the model writes the name, with the model's letter case.
-- The name of a type, a field or a case is a letter of `A` to `Z` or `a` to `z` or `_`, then letters, digits and `_`. Any
-  other is refused when the descriptor is compiled, for the canonical text writes a name as it is: a field named
+- The name of a field or a case is a letter of `A` to `Z` or `a` to `z` or `_`, then letters, digits and `_`. A type's may
+  hold `.`, `$` and `-` after the first too: checkpoint names a record of a program `module.Record` where two modules have
+  the record, and `record$9` where the model gives it no name. Any other is refused when the descriptor is compiled, for the canonical text writes a name as it is: a field named
   `a:int,b` would have the text, and the hash, of the two fields `a` and `b`. An alias is not in the text and may be any
   name. The errors, where `D` is the declared type and `R` the record (`Enum.case` for a case's fields):
 
-      the descriptor declares a type named "a=b", which is not a name: a name is a letter or _, then letters, digits and _
+      the descriptor declares a type named "a=b", which is not a name: a type's name is a letter or _, then letters, digits and _ . $ -
       D: the case "a,b" is not a name: a name is a letter or _, then letters, digits and _
       R: the field "a:int,b" is not a name: a name is a letter or _, then letters, digits and _
 - A field's `aliases` are the names the field had before a rename (section 12). A field with none has no

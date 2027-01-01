@@ -8,7 +8,7 @@ import { sharedMaxDepth } from "./depth.js";
 import { JsonReader, JsonWriter, member } from "./json.js";
 import { Reader, Writer } from "./msgpack.js";
 import { EncodeError, Json, at, placed } from "./prims.js";
-import { DefaultsRoom, MAX_DESCRIPTOR_DEPTH, MAX_OPEN_TYPES, MAX_TYPE_NAME, isName, nameRule, sharedMaxSchemaText, tooManyOpen, utf8Length } from "./schema_limits.js";
+import { DefaultsRoom, MAX_DESCRIPTOR_DEPTH, MAX_OPEN_TYPES, MAX_TYPE_NAME, isName, isTypeName, nameRule, sharedMaxSchemaText, tooManyOpen, typeNameRule, utf8Length } from "./schema_limits.js";
 import { sha256Hex } from "./sha256.js";
 import { Value, read, readJson, write, writeJson } from "./values.js";
 
@@ -203,7 +203,7 @@ export function compileWithin(d: Descriptor, maxText: number, descriptorBytes: n
     if (!t.name) throw new EncodeError("the descriptor declares a type with no name");
     const bytes = utf8Length(t.name);
     if (bytes > MAX_TYPE_NAME) throw new EncodeError(`the descriptor declares a type with a name of ${bytes} bytes, and the limit is ${MAX_TYPE_NAME}`);
-    if (!isName(t.name)) throw new EncodeError(`the descriptor declares a type named "${t.name}", which is not a name: ${nameRule}`);
+    if (!isTypeName(t.name)) throw new EncodeError(`the descriptor declares a type named "${t.name}", which is not a name: ${typeNameRule}`);
     const lower = t.name.toLowerCase();
     const other = declared.get(lower);
     if (other) throw new EncodeError(`the descriptor declares ${other.name} and ${t.name}, which are one name`);

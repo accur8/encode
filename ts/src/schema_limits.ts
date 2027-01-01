@@ -23,8 +23,16 @@ export const MAX_OPEN_TYPES = 64;
 export const MAX_TYPE_NAME = 256;
 
 export const nameRule = "a name is a letter or _, then letters, digits and _";
+export const typeNameRule = "a type's name is a letter or _, then letters, digits and _ . $ -";
 
-/** Whether a type, a field or a case may have the name: what the checkpoint language takes for one. The canonical text
+/** Whether a type may have the name: isName's, and . $ -, for checkpoint names a record of a program module.Record where
+ * two modules have the record, and record$9 where the model gives it no name.
+ */
+export function isTypeName(s: string): boolean {
+  return /^[A-Za-z_][A-Za-z0-9_.$-]*$/.test(s);
+}
+
+/** Whether a field or a case may have the name: what the checkpoint language takes for one. The canonical text
  * writes a name as it is, so one that held the text's own punctuation would give two schemas one text, and one hash
  * (spec/README.md, section 2).
  */

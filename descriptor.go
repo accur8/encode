@@ -246,8 +246,8 @@ func compile(d *Descriptor, limit int) (*Schema, error) {
 		if len(t.Name) > maxTypeName {
 			return nil, fmt.Errorf("the descriptor declares a type with a name of %d bytes, and the limit is %d", len(t.Name), maxTypeName)
 		}
-		if !isName(t.Name) {
-			return nil, fmt.Errorf("the descriptor declares a type named \"%s\", which is not a name: %s", t.Name, nameRule)
+		if !isName(t.Name, typeNameMarks) {
+			return nil, fmt.Errorf("the descriptor declares a type named \"%s\", which is not a name: %s", t.Name, typeNameRule)
 		}
 		lower := strings.ToLower(t.Name)
 		if other, twice := c.names[lower]; twice {
@@ -311,15 +311,22 @@ func (p *pendingDefault) read(room *defaultsRead, limit int) error {
 	return nil
 }
 
-const nameRule = "a name is a letter or _, then letters, digits and _"
+const (
+	nameRule     = "a name is a letter or _, then letters, digits and _"
+	typeNameRule = "a type's name is a letter or _, then letters, digits and _ . $ -"
+	// typeNameMarks are what a type's name may hold besides: checkpoint names a record of a program module.Record where two
+	// modules have the record, and record$9 where the model gives it no name.
+	typeNameMarks = ".$-"
+)
 
-// isName says whether a type, a field or a case may have the name: what the checkpoint language takes for one. The
+// isName says whether a field or a case may have the name, or a type with typeNameMarks: what the checkpoint language
+// takes for one. The
 // canonical text writes a name as it is, so one that held the text's own punctuation would give two schemas one text, and
 // one hash (spec/README.md, section 2).
-func isName(s string) bool {
+func isName(s, marks string) bool {
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && c >= '0' && c <= '9') {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && (c >= '0' && c <= '9' || strings.IndexByte(marks, c) >= 0)) {
 			return false
 		}
 	}
@@ -493,7 +500,7 @@ func (c *compiler) named(name string) (*node, error) {
 			if k.Name == "" || seen[lower] {
 				return nil, fmt.Errorf("%s: the case %q is declared twice, or has no name", d.Name, k.Name)
 			}
-			if !isName(k.Name) {
+			if !isName(k.Name, "") {
 				return nil, fmt.Errorf("%s: the case \"%s\" is not a name: %s", d.Name, k.Name, nameRule)
 			}
 			seen[lower] = true
@@ -529,7 +536,7 @@ func (c *compiler) fields(n *node, fields []Field) error {
 		if _, twice := n.byLower[lower]; twice || f.Name == "" {
 			return fmt.Errorf("%s: the field %q is declared twice, or has no name", n.name, f.Name)
 		}
-		if !isName(f.Name) {
+		if !isName(f.Name, "") {
 			return fmt.Errorf("%s: the field \"%s\" is not a name: %s", n.name, f.Name, nameRule)
 		}
 		if lower == "case" {
