@@ -52,6 +52,14 @@ const DefaultMaxDepth = 1000
 // itself, and an error holds its place at each, so no setting passes this one number, the same in every library.
 const MaxDepthLimit = 2048
 
+// DefaultMaxSchemaText is how many bytes long a schema's canonical text may be when MarshalConfig.MaxSchemaText is not
+// set.
+const DefaultMaxSchemaText = 64 << 10
+
+// MaxSchemaTextLimit is the greatest MarshalConfig.MaxSchemaText: a descriptor of a few kilobytes can describe a text of
+// any length, and the text is made whole to be hashed, so no setting passes this one number, the same in every library.
+const MaxSchemaTextLimit = 1 << 20
+
 // MarshalConfig is an app's choice of how its MarshalContext behaves.
 type MarshalConfig struct {
 	// Resolver is the app's schema registry; nil for none: a schema is then only what the program holds and what
@@ -75,6 +83,11 @@ type MarshalConfig struct {
 	// refused. 0 is DefaultMaxDepth. NewMarshalContext and Configure panic on one below 1 or past MaxDepthLimit. A
 	// reader made with no context (NewReader, Codec.Decode) takes the setting of the shared one, Marshal.
 	MaxDepth int
+	// MaxSchemaText is how many bytes long a schema's canonical text may be (spec/README.md, section 8): a descriptor
+	// whose text is longer is refused, and so is one whose defaults are (section 11). 0 is DefaultMaxSchemaText.
+	// NewMarshalContext and Configure panic on one below 1 or past MaxSchemaTextLimit. A schema compiled with no context
+	// (Compile, CompileDescriptorJSON) takes the setting of the shared one, Marshal.
+	MaxSchemaText int
 }
 
 // maxDepth is the MaxDepth the configuration sets, and panics on one a reader cannot have.
@@ -88,9 +101,24 @@ func (c MarshalConfig) maxDepth() int64 {
 	return int64(c.MaxDepth)
 }
 
+// maxSchemaText is the MaxSchemaText the configuration sets, and panics on one a schema cannot have.
+func (c MarshalConfig) maxSchemaText() int64 {
+	if c.MaxSchemaText == 0 {
+		return DefaultMaxSchemaText
+	}
+	if c.MaxSchemaText < 1 || c.MaxSchemaText > MaxSchemaTextLimit {
+		panic(fmt.Sprintf("encode: the MaxSchemaText %d is refused: a MaxSchemaText is from 1 to %d", c.MaxSchemaText, MaxSchemaTextLimit))
+	}
+	return int64(c.MaxSchemaText)
+}
+
 // maxSentSchemas bounds the schemas a process keeps from descriptors that callers send with their calls, which
 // are untrusted input. Past it a sent descriptor is compiled for the call and not kept.
 const maxSentSchemas = 4096
+
+// maxSentBytes bounds them by their size too (Schema.size), and the transcoders by theirs: 4,096 of the largest would be
+// gigabytes.
+const maxSentBytes = 8 << 20
 
 // MarshalContext holds what a process knows of schemas: its own, those it resolved and those callers sent, each
 // compiled once, the transcoders between them, and which of its own it has registered. One per process, shared:
@@ -99,13 +127,17 @@ type MarshalContext struct {
 	mu          sync.Mutex
 	config      MarshalConfig
 	schemas     map[string]*Schema // the program's own and those the resolver answered, for the life of the process
-	sent        map[string]*Schema // from descriptors callers sent, at most maxSentSchemas
+	sent        map[string]*Schema // from descriptors callers sent, at most maxSentSchemas and maxSentBytes
 	transcoders map[[2]string]*Transcoder
 	registered  map[string]*registration
 	seen        map[string]struct{} // hashes written or read since the last report to the Resolver
 	seenAt      time.Time           // when the last report started
 	reporting   bool                // a report is under way
 	maxDepth    atomic.Int64        // config's MaxDepth, which every reader takes: read with no lock
+	maxText     atomic.Int64        // config's MaxSchemaText
+
+	// the sizes of sent and of transcoders, added up
+	sentBytes, transcoderBytes int
 }
 
 type registration struct {
@@ -114,8 +146,8 @@ type registration struct {
 	failedAt time.Time // when the registry failed; zero while waiting and once confirmed. Guarded by mu.
 }
 
-// NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal. It panics on a MaxDepth
-// that is refused.
+// NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal. It panics on a MaxDepth or a
+// MaxSchemaText that is refused.
 func NewMarshalContext(config MarshalConfig) *MarshalContext {
 	m := &MarshalContext{
 		config:      config,
@@ -126,11 +158,15 @@ func NewMarshalContext(config MarshalConfig) *MarshalContext {
 		seen:        map[string]struct{}{},
 	}
 	m.maxDepth.Store(config.maxDepth())
+	m.maxText.Store(config.maxSchemaText())
 	return m
 }
 
 // depth is how many levels deep a message this context reads may nest.
 func (m *MarshalContext) depth() int { return int(m.maxDepth.Load()) }
+
+// schemaText is how many bytes long the canonical text of a schema this context compiles may be.
+func (m *MarshalContext) schemaText() int { return int(m.maxText.Load()) }
 
 var shared = NewMarshalContext(MarshalConfig{})
 
@@ -138,12 +174,13 @@ var shared = NewMarshalContext(MarshalConfig{})
 func Marshal() *MarshalContext { return shared }
 
 // Configure sets the context's configuration. What the context holds is kept: a schema does not change. It
-// panics on a MaxDepth that is refused, and the configuration stays as it was.
+// panics on a MaxDepth or a MaxSchemaText that is refused, and the configuration stays as it was.
 func (m *MarshalContext) Configure(config MarshalConfig) {
-	depth := config.maxDepth()
+	depth, text := config.maxDepth(), config.maxSchemaText()
 	m.mu.Lock()
 	m.config = config
 	m.maxDepth.Store(depth)
+	m.maxText.Store(text)
 	m.mu.Unlock()
 }
 
@@ -176,7 +213,7 @@ func (m *MarshalContext) own(name, hash, descriptor string) (*Schema, error) {
 	if descriptor == "" {
 		return nil, fmt.Errorf("%s: the codec has no descriptor", name)
 	}
-	s, err := CompileDescriptorJSON([]byte(descriptor), hash)
+	s, err := compileDescriptorJSON([]byte(descriptor), hash, m.schemaText())
 	if err != nil {
 		return nil, At(err, name)
 	}
@@ -208,12 +245,13 @@ func (m *MarshalContext) find(ctx context.Context, hash string, sent []byte) (s 
 		return s, nil, nil
 	}
 	if len(sent) > 0 {
-		if s, err = CompileDescriptorJSON(sent, hash); err != nil {
+		if s, err = compileDescriptorJSON(sent, hash, m.schemaText()); err != nil {
 			return nil, nil, err
 		}
 		m.mu.Lock()
-		if len(m.sent) < maxSentSchemas {
+		if m.sent[hash] == nil && len(m.sent) < maxSentSchemas && m.sentBytes+s.size <= maxSentBytes {
 			m.sent[hash] = s
+			m.sentBytes += s.size
 		}
 		m.mu.Unlock()
 		return s, nil, nil
@@ -231,7 +269,7 @@ func (m *MarshalContext) find(ctx context.Context, hash string, sent []byte) (s 
 	if !ok {
 		return nil, nil, nil
 	}
-	if s, err = CompileDescriptorJSON(text, hash); err != nil {
+	if s, err = compileDescriptorJSON(text, hash, m.schemaText()); err != nil {
 		return nil, fmt.Errorf("the schema registry's answer: %w", err), nil
 	}
 	m.mu.Lock()
@@ -249,13 +287,14 @@ func (m *MarshalContext) Transcoder(writer, reader *Schema) (*Transcoder, error)
 	if t != nil {
 		return t, nil
 	}
-	t, err := NewTranscoder(writer, reader)
+	t, err := newTranscoder(writer, reader, m.schemaText())
 	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
-	if len(m.transcoders) < maxSentSchemas {
+	if m.transcoders[key] == nil && len(m.transcoders) < maxSentSchemas && m.transcoderBytes+t.size <= maxSentBytes {
 		m.transcoders[key] = t
+		m.transcoderBytes += t.size
 	}
 	m.mu.Unlock()
 	return t, nil

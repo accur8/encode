@@ -247,6 +247,10 @@ func (n *node) readJSONRecord(r *JSONReader, caseFields bool) (*Record, error) {
 	if err := r.ObjectOpen(); err != nil {
 		return nil, At(err, n.name)
 	}
+	level := r.depth
+	if r.room != nil && !r.room.takes(len(n.fields), level) {
+		return nil, errDefaults
+	}
 	values := make([]Value, len(n.fields))
 	seen := make([]bool, len(n.fields))
 	first := true
@@ -287,6 +291,9 @@ func (n *node) readJSONRecord(r *JSONReader, caseFields bool) (*Record, error) {
 		f := &n.fields[i]
 		switch {
 		case f.hasDefault:
+			if r.room != nil && !r.room.takes(f.defSize, level+f.defDepth) {
+				return nil, errDefaults
+			}
 			values[i] = f.def
 		case f.tpe.kind == nNullable || (f.tpe.kind == nUnion && f.tpe.nullable):
 		default:

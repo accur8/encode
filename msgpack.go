@@ -125,6 +125,8 @@ type Reader struct {
 	// outer and more hold left of each container around the innermost, the outermost first: more, those past outer.
 	outer [8]int
 	more  []int
+	// room is what the writer's defaults may still add to the message a transcoder rewrites; nil for any other reader.
+	room *defaultsRoom
 }
 
 // NewReader is a Reader held to the shared context's MaxDepth.
@@ -135,7 +137,7 @@ func newReader(b []byte, limit int) *Reader { return &Reader{b: b, limit: limit}
 // inner is a Reader of b from i on, of a value that has depth containers open around it. They count toward the limit,
 // and the Reader does not close them.
 func (r *Reader) inner(b []byte, i int, depth int) *Reader {
-	return &Reader{b: b, i: i, depth: depth, base: depth, limit: r.limit}
+	return &Reader{b: b, i: i, depth: depth, base: depth, limit: r.limit, room: r.room}
 }
 
 // open closes each container that has ended, and counts one of n values whose opening has been read. It says whether

@@ -40,17 +40,22 @@ func (c Codec[T]) CompileDescriptor() (*Schema, error) {
 // CompileDescriptorJSON reads a descriptor in the JSON form and compiles it, and refuses one whose schema hash is
 // not `hash` (64 hex digits): a descriptor is trusted for the hash it says it has only when it has that hash.
 func CompileDescriptorJSON(text []byte, hash string) (*Schema, error) {
+	return compileDescriptorJSON(text, hash, shared.schemaText())
+}
+
+func compileDescriptorJSON(text []byte, hash string, limit int) (*Schema, error) {
 	d, err := ReadDescriptorJSON(text)
 	if err != nil {
 		return nil, fmt.Errorf("the descriptor: %w", err)
 	}
-	s, err := Compile(d)
+	s, err := compile(d, limit)
 	if err != nil {
 		return nil, fmt.Errorf("the descriptor: %w", err)
 	}
 	if s.HashHex() != hash {
 		return nil, fmt.Errorf("the descriptor has the schema hash %s, not %s", s.HashHex(), hash)
 	}
+	s.size += len(text)
 	return s, nil
 }
 

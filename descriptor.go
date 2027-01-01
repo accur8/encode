@@ -3,6 +3,7 @@ package encode
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -106,6 +107,42 @@ type Schema struct {
 	root *node
 	text string
 	hash [32]byte
+	// size is the bytes the schema is made from, its canonical text and its descriptor in JSON: what it takes to hold is
+	// in proportion.
+	size int
+}
+
+// maxOpenTypes is how many types may be open at once, a type being open while the types inside it are compiled or
+// written: the compiler, the writer of the text and a transcoder's planner call themselves for each. The same in every
+// library (spec/README.md, section 8).
+const maxOpenTypes = 64
+
+// maxTypeName is how many bytes long a declared type's name may be: the name is in the name of each list, Map and T? of
+// the type, and of each of an enum's cases.
+const maxTypeName = 256
+
+// maxDescriptorDepth is how many levels deep a descriptor may nest as a message, in either form, and a default with each
+// record in it filled, whatever the context's MaxDepth: a caller of a server sends a descriptor, and the libraries of the
+// JVM read one on a thread's stack. Only a type written inside another nests a descriptor, as a list of lists does, and
+// not one that is named: a descriptor with every type named is some 15 levels.
+const maxDescriptorDepth = 100
+
+var errOpenTypes = fmt.Errorf("the types nest deeper than the limit of %d", maxOpenTypes)
+
+// errDefaults ends the reading of a default that has no room; pendingDefault.read words the refusal.
+var errDefaults = errors.New("the schema's defaults are too long, or nest too deep")
+
+// defaultsRead is what a schema's defaults may still come to while they are read, and how deep the one being read nests
+// with each record in it filled.
+type defaultsRead struct {
+	left, deepest int
+}
+
+// takes counts size more, which nests to the level given, and says whether there was room.
+func (d *defaultsRead) takes(size, level int) bool {
+	d.left -= size
+	d.deepest = max(d.deepest, level)
+	return d.left >= 0 && d.deepest <= maxDescriptorDepth
 }
 
 // CanonicalText is the type's canonical text (spec/README.md, section 2).
@@ -167,6 +204,9 @@ type nodeField struct {
 	tpe        *node
 	hasDefault bool
 	def        Value
+	// defSize is what the default counts of the room for the schema's defaults, and defDepth how deep it nests
+	// (pendingDefault.read).
+	defSize, defDepth int
 }
 
 type nodeCase struct {
@@ -182,6 +222,8 @@ type compiler struct {
 	// resolving holds the types over a carrier being resolved, to refuse one that is over itself.
 	resolving map[string]bool
 	defaults  []pendingDefault
+	// open is how many types are being compiled, each inside the one before.
+	open int
 }
 
 type pendingDefault struct {
@@ -190,13 +232,19 @@ type pendingDefault struct {
 	path  string
 }
 
-// Compile checks a Descriptor and makes the Schema of the Descriptor's root.
-func Compile(d *Descriptor) (*Schema, error) {
+// Compile checks a Descriptor and makes the Schema of the Descriptor's root. The schema is held to the MaxSchemaText of
+// the shared context, Marshal.
+func Compile(d *Descriptor) (*Schema, error) { return compile(d, shared.schemaText()) }
+
+func compile(d *Descriptor, limit int) (*Schema, error) {
 	c := &compiler{declared: map[string]*Declared{}, names: map[string]string{}, nodes: map[string]*node{}, resolving: map[string]bool{}}
 	for i := range d.Types {
 		t := &d.Types[i]
 		if t.Name == "" {
 			return nil, fmt.Errorf("the descriptor declares a type with no name")
+		}
+		if len(t.Name) > maxTypeName {
+			return nil, fmt.Errorf("the descriptor declares a type with a name of %d bytes, and the limit is %d", len(t.Name), maxTypeName)
 		}
 		lower := strings.ToLower(t.Name)
 		if other, twice := c.names[lower]; twice {
@@ -215,27 +263,63 @@ func Compile(d *Descriptor) (*Schema, error) {
 		return nil, err
 	}
 	// A default is read by the field's own type, which is whole only now.
+	room := defaultsRead{left: limit}
 	for _, p := range c.defaults {
-		r := newJSONReader(p.text, DefaultMaxDepth)
-		v, err := p.field.tpe.readJSON(r)
-		if err == nil {
-			err = r.Done()
+		if err := p.read(&room, limit); err != nil {
+			return nil, err
 		}
-		if err != nil {
-			return nil, fmt.Errorf("%s: the default %s: %w", p.path, p.text, err)
-		}
-		p.field.def = v
 	}
-	var text strings.Builder
-	if err := writeText(&text, root, nil); err != nil {
-		return nil, err
+	w := textWriter{limit: limit}
+	if w.write(root); w.err != nil {
+		return nil, At(w.err, root.name)
 	}
-	s := &Schema{root: root, text: text.String()}
+	s := &Schema{root: root, text: w.b.String(), size: w.b.Len()}
 	s.hash = sha256.Sum256([]byte(s.text))
 	return s, nil
 }
 
+// read reads the default and takes its size from room, which is what the schema's defaults may still come to: the length
+// of its text, one for each field of each record in it, and the size of each default that fills a field of those
+// records. A default that fills another is held once and written each time, so the sizes can double from one default to
+// the next.
+func (p *pendingDefault) read(room *defaultsRead, limit int) error {
+	before := room.left
+	room.deepest = 0
+	r := newJSONReader(p.text, maxDescriptorDepth)
+	r.room = room
+	var v Value
+	var err error
+	if room.takes(len(p.text), 0) {
+		if v, err = p.field.tpe.readJSON(r); err == nil {
+			err = r.Done()
+		}
+	}
+	if room.left < 0 {
+		return fmt.Errorf("%s: the schema's defaults are longer than the limit of %d, each record in them filled", p.path, limit)
+	}
+	if room.deepest > maxDescriptorDepth {
+		return fmt.Errorf("%s: the default nests deeper than the limit of %d levels, each record in it filled", p.path, maxDescriptorDepth)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: the default %s: %w", p.path, p.text, err)
+	}
+	p.field.def = v
+	p.field.defSize, p.field.defDepth = before-room.left, room.deepest
+	return nil
+}
+
+// compile makes the node of a type where the type is used.
 func (c *compiler) compile(t *Type) (*node, error) {
+	if c.open == maxOpenTypes {
+		return nil, errOpenTypes
+	}
+	c.open++
+	n, err := c.compileType(t)
+	c.open--
+	return n, err
+}
+
+func (c *compiler) compileType(t *Type) (*node, error) {
 	switch t.Kind {
 	case TStr, TInt, TNum, TBool, TBytes, TTimestamp, TDuration, TJson, TDate, TTime, TMoney:
 		return &node{kind: nPrim, prim: t.Kind, name: typeWords[t.Kind]}, nil
@@ -460,103 +544,129 @@ func (c *compiler) fields(n *node, fields []Field) error {
 	return nil
 }
 
-// writeText writes a node's canonical text. open holds the records and enums being written, outermost first.
-func writeText(b *strings.Builder, n *node, open []*node) error {
-	switch n.kind {
-	case nPrim:
-		b.WriteString(strings.ToLower(typeWords[n.prim]))
-	case nList:
-		b.WriteByte('[')
-		if err := writeText(b, n.elem, open); err != nil {
-			return err
-		}
-		b.WriteByte(']')
-	case nMap:
-		b.WriteString("map[")
-		if err := writeText(b, n.key, open); err != nil {
-			return err
-		}
-		b.WriteByte(',')
-		if err := writeText(b, n.elem, open); err != nil {
-			return err
-		}
-		b.WriteByte(']')
-	case nNullable:
-		if err := writeText(b, n.elem, open); err != nil {
-			return err
-		}
-		b.WriteString("|null")
-	case nUnion:
-		for i, m := range n.members {
-			if i > 0 {
-				b.WriteByte('|')
-			}
-			if m.kind != nPrim {
-				b.WriteString(strings.ToLower(n.memberNames[i]))
-				b.WriteByte('=')
-			} else if !strings.EqualFold(n.memberNames[i], typeWords[m.prim]) {
-				// A type over Str is a member by the type's own name.
-				b.WriteString(strings.ToLower(n.memberNames[i]))
-				b.WriteByte('=')
-			}
-			if err := writeText(b, m, open); err != nil {
-				return err
-			}
-		}
-		if n.nullable {
-			b.WriteString("|null")
-		}
-	case nRecord, nEnum:
-		for i := len(open) - 1; i >= 0; i-- {
-			if open[i] == n {
-				b.WriteByte('^')
-				b.WriteString(strconv.Itoa(len(open) - 1 - i))
-				return nil
-			}
-		}
-		open = append(open, n)
-		if n.kind == nRecord {
-			b.WriteString("record{")
-			if err := writeFields(b, n, open); err != nil {
-				return err
-			}
-			b.WriteByte('}')
-			return nil
-		}
-		b.WriteString("enum{")
-		for i, k := range n.cases {
-			if i > 0 {
-				b.WriteByte(',')
-			}
-			b.WriteString(strings.ToLower(k.name))
-			if k.record != nil {
-				b.WriteByte('(')
-				// A case's fields are not a record of their own in the text: ^n counts the enum.
-				if err := writeFields(b, k.record, open); err != nil {
-					return err
-				}
-				b.WriteByte(')')
-			}
-		}
-		b.WriteByte('}')
-	}
-	return nil
+// textWriter writes the canonical text of a type. A type is written out at each place it is used, so the text can double
+// with each type of a descriptor: nothing is written past the limit, and write goes no further once err is set.
+type textWriter struct {
+	b     strings.Builder
+	limit int
+	err   error
+	// named holds the records and enums being written, outermost first, and open counts them and the types around them
+	// that have no name.
+	named []*node
+	open  int
 }
 
-func writeFields(b *strings.Builder, n *node, open []*node) error {
+func (w *textWriter) put(s string) {
+	if w.err != nil {
+		return
+	}
+	if len(s) > w.limit-w.b.Len() {
+		w.err = fmt.Errorf("the canonical text is longer than the limit of %d bytes", w.limit)
+		return
+	}
+	w.b.WriteString(s)
+}
+
+func (w *textWriter) write(n *node) {
+	if w.err != nil {
+		return
+	}
+	if w.open == maxOpenTypes {
+		w.err = errOpenTypes
+		return
+	}
+	w.open++
+	switch n.kind {
+	case nPrim:
+		w.put(strings.ToLower(typeWords[n.prim]))
+	case nList:
+		w.put("[")
+		w.write(n.elem)
+		w.put("]")
+	case nMap:
+		w.put("map[")
+		w.write(n.key)
+		w.put(",")
+		w.write(n.elem)
+		w.put("]")
+	case nNullable:
+		w.write(n.elem)
+		w.put("|null")
+	case nUnion:
+		for i, m := range n.members {
+			if w.err != nil {
+				return
+			}
+			if i > 0 {
+				w.put("|")
+			}
+			// A type over Str is a member by the type's own name.
+			if m.kind != nPrim || !strings.EqualFold(n.memberNames[i], typeWords[m.prim]) {
+				w.put(strings.ToLower(n.memberNames[i]))
+				w.put("=")
+			}
+			w.write(m)
+		}
+		if n.nullable {
+			w.put("|null")
+		}
+	case nRecord, nEnum:
+		if out := outward(w.named, n); out >= 0 {
+			w.put("^" + strconv.Itoa(out))
+			break
+		}
+		w.named = append(w.named, n)
+		if n.kind == nRecord {
+			w.put("record{")
+			w.fields(n)
+		} else {
+			w.put("enum{")
+			for i, k := range n.cases {
+				if w.err != nil {
+					return
+				}
+				if i > 0 {
+					w.put(",")
+				}
+				w.put(strings.ToLower(k.name))
+				if k.record != nil {
+					w.put("(")
+					// A case's fields are not a record of their own in the text: ^n counts the enum.
+					w.fields(k.record)
+					w.put(")")
+				}
+			}
+		}
+		w.put("}")
+		w.named = w.named[:len(w.named)-1]
+	}
+	w.open--
+}
+
+func (w *textWriter) fields(n *node) {
 	for at, i := range n.wire {
+		if w.err != nil {
+			return
+		}
 		f := &n.fields[i]
 		if at > 0 {
-			b.WriteByte(',')
+			w.put(",")
 		}
-		b.WriteString(f.lower)
+		w.put(f.lower)
 		if f.hasDefault {
-			b.WriteByte('?')
+			w.put("?")
 		}
-		b.WriteByte(':')
-		if err := writeText(b, f.tpe, open); err != nil {
-			return err
+		w.put(":")
+		w.write(f.tpe)
+	}
+}
+
+// outward is how many of the open records and enums are inside n, which is the n of ^n, and -1 when n is not open.
+func outward(open []*node, n *node) int {
+	for i := len(open) - 1; i >= 0; i-- {
+		if open[i] == n {
+			return len(open) - 1 - i
 		}
 	}
-	return nil
+	return -1
 }

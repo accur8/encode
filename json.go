@@ -163,6 +163,9 @@ type JSONReader struct {
 	PassUnknown bool
 	// depth is how many arrays and objects are open, and limit how many may be (MarshalConfig.MaxDepth).
 	depth, limit int
+	// room is what the defaults of a schema may still come to, while the reader reads one of them (pendingDefault.read);
+	// nil for the reader of a message.
+	room *defaultsRead
 }
 
 // NewJSONReader is a JSONReader held to the shared context's MaxDepth.
