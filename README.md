@@ -7,7 +7,7 @@ the libraries follow, and the test vectors every library runs.
 
 | Layer | Where | What |
 |---|---|---|
-| The model and the generators | checkpoint programs, outside this repo | read a model, write Go, Scala or TypeScript for each type (Java: not written yet) |
+| The model and the generators | checkpoint programs, outside this repo | read a model, write Go, Scala, Java or TypeScript for each type |
 | The libraries | this repo | the msgpack and JSON readers and writers, one library per language, published as versions |
 | Generated code | each repo that uses a model | thin code per type that calls a library |
 
