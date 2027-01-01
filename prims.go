@@ -456,7 +456,7 @@ func twosComplement(c *big.Int) []byte {
 func (r *Reader) Num() (Num, error) {
 	at := r.i
 	count, err := r.ArrayLen()
-	if _, deep := err.(*depthError); deep {
+	if refused(err) {
 		return Num{}, err
 	}
 	if err != nil {
@@ -597,7 +597,7 @@ func AppendMoney(b []byte, m Money) []byte {
 func (r *Reader) Money() (Money, error) {
 	at := r.i
 	count, err := r.ArrayLen()
-	if _, deep := err.(*depthError); deep {
+	if refused(err) {
 		return Money{}, err
 	}
 	if err != nil {

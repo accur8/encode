@@ -125,6 +125,8 @@ type Reader struct {
 	// outer and more hold left of each container around the innermost, the outermost first: more, those past outer.
 	outer [8]int
 	more  []int
+	// held is the sum of outer and more: with left, every value the message still owes.
+	held int
 	// room is what the writer's defaults may still add to the message a transcoder rewrites; nil for any other reader.
 	room *defaultsRoom
 }
@@ -140,26 +142,37 @@ func (r *Reader) inner(b []byte, i int, depth int) *Reader {
 	return &Reader{b: b, i: i, depth: depth, base: depth, limit: r.limit, room: r.room}
 }
 
-// open closes each container that has ended, and counts one of n values whose opening has been read. It says whether
-// the limit lets that one open.
-func (r *Reader) open(n int) bool {
+// open closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One
+// past the limit is refused, and the reader is left at its opening. One is refused too when its values, with those
+// every container around it still has to come, are more than the bytes left: a value is a byte at the least. Each
+// count alone is held to the bytes left before open, and would let lists inside lists each claim the same bytes.
+func (r *Reader) open(n, at int) error {
 	left, depth := r.left, r.depth
 	for left <= 0 && depth > r.base {
 		depth--
-		left += *r.around(depth)
+		outer := *r.around(depth)
+		left += outer
+		r.held -= outer
 	}
 	if depth >= r.limit {
 		r.left, r.depth = left, depth
-		return false
+		r.i = at
+		return &depthError{r.limit, at}
 	}
 	left-- // the container is a value of the one around it, which stays open however few that one has left
 	if n > 0 {
+		if depth == r.base {
+			left = 0 // no container is open, and the values read before this one are owed to none
+		}
+		if r.held += left; r.held+n > len(r.b)-r.i {
+			return &owedError{r.held + n, r.i, len(r.b) - r.i}
+		}
 		*r.around(depth) = left
 		depth++
 		left = n
 	}
 	r.left, r.depth = left, depth
-	return true
+	return nil
 }
 
 // around is where left is held of the container around the one that is depth containers in.
@@ -179,17 +192,28 @@ func (r *Reader) far(depth int) *int {
 	return &r.more[at]
 }
 
-// tooDeep refuses the container whose opening is at byte at, and leaves the reader there.
-func (r *Reader) tooDeep(at int) error {
-	r.i = at
-	return &depthError{r.limit, at}
-}
-
 // depthError is the error of an array, a map or an object that opens past the limit, in both forms.
 type depthError struct{ limit, at int }
 
 func (e *depthError) Error() string {
 	return fmt.Sprintf("the message nests deeper than the limit of %d levels at byte %d", e.limit, e.at)
+}
+
+// owedError is the error of an array or a map that opens when the message cannot back its values and those still to come
+// around it.
+type owedError struct{ owed, at, left int }
+
+func (e *owedError) Error() string {
+	return fmt.Sprintf("%d values are still to come at byte %d, and the message has %d bytes left", e.owed, e.at, e.left)
+}
+
+// refused says whether err is open's, which says more than what was expected there.
+func refused(err error) bool {
+	switch err.(type) {
+	case *depthError, *owedError:
+		return true
+	}
+	return false
 }
 
 // kindName is what the next value on the wire is, for an error to say.
@@ -391,8 +415,8 @@ func (r *Reader) ArrayLen() (int, error) {
 	if n > len(r.b)-r.i {
 		return 0, fmt.Errorf("an array of %d values at byte %d, and the message has %d bytes left", n, r.i, len(r.b)-r.i)
 	}
-	if !r.open(n) {
-		return 0, r.tooDeep(at)
+	if err := r.open(n, at); err != nil {
+		return 0, err
 	}
 	return n, nil
 }
@@ -433,8 +457,8 @@ func (r *Reader) MapLen() (int, error) {
 	if n > (len(r.b)-r.i)/2 {
 		return 0, fmt.Errorf("a map of %d entries at byte %d, and the message has %d bytes left", n, r.i, len(r.b)-r.i)
 	}
-	if !r.open(2 * n) {
-		return 0, r.tooDeep(at)
+	if err := r.open(2*n, at); err != nil {
+		return 0, err
 	}
 	return n, nil
 }

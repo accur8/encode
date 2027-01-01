@@ -31,6 +31,8 @@ public final class Reader {
   private final int limit;
   // left of each container around the innermost, the outermost first
   private int[] outer = new int[8];
+  // the sum of outer: with left, every value the message still owes
+  private long held = 0;
 
   /** A reader held to the shared context's maxDepth. */
   public Reader(byte[] b) {
@@ -64,10 +66,16 @@ public final class Reader {
 
   /**
    * Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One past
-   * the limit is refused, and the reader is left at its opening.
+   * the limit is refused, and the reader is left at its opening. One is refused too when its values, with those every
+   * container around it still has to come, are more than the bytes left: a value is a byte at the least. Each count
+   * alone is held to the bytes left before open, and would let lists inside lists each claim the same bytes.
    */
   private void open(int n, int at) {
-    while (left <= 0 && depth > base) left += outer[--depth - base];
+    while (left <= 0 && depth > base) {
+      int around = outer[--depth - base];
+      left += around;
+      held -= around;
+    }
     if (depth >= limit) {
       i = at;
       throw tooDeep(limit, at);
@@ -75,6 +83,10 @@ public final class Reader {
     left--; // the container is a value of the one around it, which stays open however few that one has left
     if (n == 0) return;
     int k = depth - base;
+    if (k == 0) left = 0; // no container is open, and the values read before this one are owed to none
+    held += left;
+    if (held + n > b.length - i)
+      throw new EncodeException((held + n) + " values are still to come at byte " + i + ", and the message has " + (b.length - i) + " bytes left");
     if (k == outer.length) outer = Arrays.copyOf(outer, 2 * k);
     outer[k] = left;
     depth++;
@@ -325,7 +337,7 @@ public final class Reader {
     if (i != b.length) throw new EncodeException((b.length - i) + " bytes follow the end of the message");
   }
 
-  /** arrayLen, whose error says what the array would be, but for the error of one past the limit. */
+  /** arrayLen, whose error says what the array would be, but for an error of open's. */
   private int arrayLenOf(String wanted) {
     int at = i;
     int n;

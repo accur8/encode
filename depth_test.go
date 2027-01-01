@@ -109,6 +109,7 @@ func (r *Reader) settle() {
 	for r.left <= 0 && r.depth > r.base {
 		r.depth--
 		r.left += *r.around(r.depth)
+		r.held -= *r.around(r.depth)
 	}
 }
 
