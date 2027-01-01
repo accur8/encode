@@ -321,9 +321,9 @@ export class Reader {
   }
 
   /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One past
-   * the limit is refused, and the reader is left at its opening. So is one whose values, with those every container
-   * around it still has to come, are more than the bytes left: a value is a byte at the least. Each count alone is held
-   * to the bytes left before open, and would let lists inside lists each claim the same bytes.
+   * the limit is refused, and the reader is left at its opening. One is refused too when its values, with those every
+   * container around it still has to come, are more than the bytes left: a value is a byte at the least. Each count
+   * alone is held to the bytes left before open, and would let lists inside lists each claim the same bytes.
    */
   private open(n: number, at: number): void {
     const outer = this.outer;

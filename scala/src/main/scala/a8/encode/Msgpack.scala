@@ -158,9 +158,9 @@ final class Reader private (private[encode] val b: Array[Byte], private[encode] 
   private[encode] def inner(b: Array[Byte], i: Int, depth: Int): Reader = new Reader(b, i, limit, depth)
 
   /** Closes each container that has ended, and counts one of n values whose opening, at byte at, has been read. One
-    * past the limit is refused, and the reader is left at its opening. So is one whose values, with those every
-    * container around it still has to come, are more than the bytes left: a value is a byte at the least. Each count
-    * alone is held to the bytes left before opened, and would let lists inside lists each claim the same bytes.
+    * past the limit is refused, and the reader is left at its opening. One is refused too when its values, with those
+    * every container around it still has to come, are more than the bytes left: a value is a byte at the least. Each
+    * count alone is held to the bytes left before opened, and would let lists inside lists each claim the same bytes.
     */
   private def opened(n: Int, at: Int): Unit = {
     while (left <= 0 && open > base) { open -= 1; val around = outer(open - base); left += around; held -= around }
