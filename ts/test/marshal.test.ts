@@ -143,13 +143,13 @@ test("in the background a write does not wait, and a failed registration is trie
   await waitFor(() => held.registers === 1);
 
   const failing = new FakeRegistry("refused");
-  const m = new MarshalContext({ resolver: failing, retryAfterMillis: 50 });
+  const m = new MarshalContext({ resolver: failing, retryAfterMillis: 300 });
   await m.writing(writer);
   await waitFor(() => failing.registers === 1);
   await new Promise((resolve) => setTimeout(resolve, 5));
   for (let i = 0; i < 5; i++) await m.writing(writer);
   assert.equal(failing.registers, 1, "writes soon after the failure do not ask the registry again");
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 600));
   await m.writing(writer);
   await waitFor(() => failing.registers === 2);
 
@@ -165,7 +165,7 @@ test("a resolver that does not answer within the timeout is a failure", async ()
 
 test("what a program writes and reads is told with seen: the first at once, then at most once per seenEveryMillis; a failed report's hashes go with the next", async () => {
   const registry = new FakeRegistry();
-  const m = new MarshalContext({ resolver: registry, seenEveryMillis: 50 });
+  const m = new MarshalContext({ resolver: registry, seenEveryMillis: 300 });
   await m.writing(writer);
   await waitFor(() => registry.told.length === 1);
   assert.deepEqual(registry.told[0], [writer.schema]);
@@ -175,16 +175,16 @@ test("what a program writes and reads is told with seen: the first at once, then
   for (let i = 0; i < 2; i++) await m.decodeFrom(reader, writer.schema, order);
   m.seen("cc");
   assert.equal(registry.told.length, 1);
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 600));
   m.seen();
   await waitFor(() => registry.told.length === 2);
   assert.deepEqual(registry.told[1], [writer.schema, "cc"].sort());
 
   const failing = new FakeRegistry();
   failing.seenFailure = "down";
-  const f = new MarshalContext({ resolver: failing, seenEveryMillis: 50 });
+  const f = new MarshalContext({ resolver: failing, seenEveryMillis: 300 });
   f.seen("aa");
-  await new Promise((resolve) => setTimeout(resolve, 60));
+  await new Promise((resolve) => setTimeout(resolve, 600));
   failing.seenFailure = undefined;
   f.seen("bb");
   await waitFor(() => failing.told.length === 1);

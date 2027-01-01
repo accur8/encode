@@ -162,7 +162,8 @@ class MarshalContextTest extends munit.FunSuite {
     val later = new FutureTask[Unit](() => m.writing(writer))
     Thread.ofVirtual().start(later)
     later.get(5, TimeUnit.SECONDS)
-    assert(registry.kept.contains(writer.schema))
+    // the interrupted call, which goes on without its caller, and the later write's
+    waitFor(registry.registers == 2)
   }
 
   test("a resolver that does not answer within the timeout is a failure") {

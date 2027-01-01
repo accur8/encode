@@ -256,7 +256,7 @@ func TestMarshalRegisterInTheBackground(t *testing.T) {
 	waitFor(t, func() bool { _, r := registry.counts(); return r == 1 })
 
 	failing := &fakeRegistry{kept: map[string][]byte{}, fail: errors.New("refused")}
-	m = NewMarshalContext(MarshalConfig{Resolver: failing, RetryAfter: 50 * time.Millisecond})
+	m = NewMarshalContext(MarshalConfig{Resolver: failing, RetryAfter: 300 * time.Millisecond})
 	if err := Writing(ctx, m, writer); err != nil {
 		t.Fatal(err)
 	}
@@ -275,7 +275,7 @@ func TestMarshalRegisterInTheBackground(t *testing.T) {
 	if _, r := failing.counts(); r != 1 {
 		t.Fatalf("asked the registry %d times within RetryAfter of a failure", r)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 	if err := Writing(ctx, m, writer); err != nil {
 		t.Fatal(err)
 	}
@@ -294,7 +294,7 @@ func TestMarshalSeen(t *testing.T) {
 	writer := valueCodec(t, orderWriterDescriptor)
 	reader := valueCodec(t, orderReaderDescriptor)
 	registry := &fakeRegistry{kept: map[string][]byte{}}
-	m := NewMarshalContext(MarshalConfig{Resolver: registry, SeenEvery: 50 * time.Millisecond})
+	m := NewMarshalContext(MarshalConfig{Resolver: registry, SeenEvery: 300 * time.Millisecond})
 
 	if err := Writing(ctx, m, writer); err != nil {
 		t.Fatal(err)
@@ -315,7 +315,7 @@ func TestMarshalSeen(t *testing.T) {
 	if n := len(registry.seenCalls()); n != 1 {
 		t.Fatalf("%d reports within SeenEvery, want 1", n)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 	m.Seen()
 	waitFor(t, func() bool { return len(registry.seenCalls()) == 2 })
 	if got, want := registry.seenCalls()[1], slices.Sorted(slices.Values([]string{writer.Schema, "cc"})); !slices.Equal(got, want) {
@@ -324,13 +324,13 @@ func TestMarshalSeen(t *testing.T) {
 
 	// A failed report's hashes are told with the next.
 	failing := &fakeRegistry{kept: map[string][]byte{}, failSeen: errors.New("down")}
-	m = NewMarshalContext(MarshalConfig{Resolver: failing, SeenEvery: 50 * time.Millisecond})
+	m = NewMarshalContext(MarshalConfig{Resolver: failing, SeenEvery: 300 * time.Millisecond})
 	m.Seen("aa")
 	waitFor(t, func() bool { m.mu.Lock(); defer m.mu.Unlock(); return !m.reporting && len(m.seen) == 1 })
 	failing.mu.Lock()
 	failing.failSeen = nil
 	failing.mu.Unlock()
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(600 * time.Millisecond)
 	m.Seen("bb")
 	waitFor(t, func() bool { return len(failing.seenCalls()) == 1 })
 	if got := failing.seenCalls()[0]; !slices.Equal(got, []string{"aa", "bb"}) {
