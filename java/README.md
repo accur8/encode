@@ -109,7 +109,8 @@ Schema of the same descriptor.
 - **`equals` and `hashCode`** of a record that holds a `byte[]`, in an `Optional`, a list or a Map too, go by its bytes.
   Every other record has Java's own.
 - **Java's limits.** A record of more than 254 places of values, a `long` two and any other one, is refused when the
-  code is generated. A text past what one constant holds, such as a long descriptor, is several constants joined by
+  code is generated. So are two types, two cases of an enum or two members of a union whose names differ only in case, and
+  a type named `endpoints`: their classes would be one file on a Mac. A text past what one constant holds, such as a long descriptor, is several constants joined by
   `concat`, which `javac` does not fold into one again.
 
 ## Working here
