@@ -49,10 +49,14 @@ func NewTranscoder(writer, reader *Schema) (*Transcoder, error) {
 // Transcode rewrites one message of the writer's schema into the reader's. A message of two schemas with one
 // hash is answered as it is.
 func (t *Transcoder) Transcode(msg []byte) ([]byte, error) {
+	return t.transcode(msg, shared.depth())
+}
+
+func (t *Transcoder) transcode(msg []byte, limit int) ([]byte, error) {
 	if t.same {
 		return msg, nil
 	}
-	r := NewReader(msg)
+	r := newReader(msg, limit)
 	out, err := t.root.run(r, make([]byte, 0, len(msg)))
 	if err != nil {
 		return nil, err
@@ -382,6 +386,7 @@ func (pl *plan) runRecord(rd *Reader, b []byte) ([]byte, error) {
 	if err := rd.Record(pl.writerFields, pl.writer.name); err != nil {
 		return nil, err
 	}
+	depth := rd.depth
 	// Where each of the writer's fields starts: the reader's order is not the writer's.
 	starts := make([]int, pl.writerFields)
 	for i := range starts {
@@ -397,7 +402,8 @@ func (pl *plan) runRecord(rd *Reader, b []byte) ([]byte, error) {
 			b = AppendNil(b)
 			continue
 		}
-		field := &Reader{b: rd.b, i: starts[f.from]}
+		// A reader of its own at the field's place, as deep as the field is: rd has read past the whole record.
+		field := rd.inner(rd.b, starts[f.from], depth)
 		if f.writerField.hasDefault && field.Nil() {
 			// A nil for a field with a default is the writer's default (spec/README.md, section 3), which may
 			// not be the reader's: the writer's default, in the writer's form, is rewritten in its place.
@@ -405,7 +411,7 @@ func (pl *plan) runRecord(rd *Reader, b []byte) ([]byte, error) {
 			if err != nil {
 				return nil, At(err, pl.reader.name+"."+f.readerField.name)
 			}
-			field = NewReader(def)
+			field = rd.inner(def, 0, depth)
 		}
 		var err error
 		if b, err = f.plan.run(field, b); err != nil {
@@ -453,7 +459,8 @@ func (pl *plan) runEnum(rd *Reader, b []byte) ([]byte, error) {
 	if tagged {
 		return pl.cases[i].run(rd, b)
 	}
-	// The writer's case has no fields: an empty record stands for them.
+	// The writer's case has no fields: an empty record stands for them, which is not the message's and is no level of
+	// it.
 	return pl.cases[i].run(NewReader([]byte{0x90}), b)
 }
 
@@ -482,7 +489,7 @@ func (pl *plan) runUnion(rd *Reader, b []byte) ([]byte, error) {
 
 // Skip reads past one value of any type the msgpack form has. The values still to be read past are a count and not
 // calls inside calls: a goroutine whose stack passes its limit ends the process, and nesting costs a sender a byte
-// a level.
+// a level. A value that nests past the limit is refused, as by any read.
 func (r *Reader) Skip() error {
 	for left := int64(1); left > 0; left-- {
 		if r.i >= len(r.b) {
@@ -492,6 +499,7 @@ func (r *Reader) Skip() error {
 		switch {
 		case c < 0x80, c >= 0xe0, c == 0xc0, c == 0xc2, c == 0xc3:
 			r.i++
+			r.left--
 		case c >= 0xcc && c <= 0xd3:
 			if _, err := r.Int(); err != nil {
 				return err
@@ -508,6 +516,7 @@ func (r *Reader) Skip() error {
 			if _, ok := r.take(n); !ok {
 				return fmt.Errorf("the message ends inside %d bytes at byte %d", n, r.i)
 			}
+			r.left--
 		case c&0xf0 == 0x90, c == 0xdc, c == 0xdd:
 			n, err := r.ArrayLen()
 			if err != nil {

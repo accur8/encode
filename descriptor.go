@@ -216,7 +216,7 @@ func Compile(d *Descriptor) (*Schema, error) {
 	}
 	// A default is read by the field's own type, which is whole only now.
 	for _, p := range c.defaults {
-		r := NewJSONReader(p.text)
+		r := newJSONReader(p.text, DefaultMaxDepth)
 		v, err := p.field.tpe.readJSON(r)
 		if err == nil {
 			err = r.Done()

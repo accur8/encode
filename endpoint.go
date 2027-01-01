@@ -78,8 +78,10 @@ func (c Codec[T]) DecodeJSON(b []byte, unknown UnknownFields) (*T, error) {
 func (c Codec[T]) Encode(m *T) ([]byte, error) { return c.Append(m, nil) }
 
 // Decode reads one message from b, which must hold that message and nothing after.
-func (c Codec[T]) Decode(b []byte) (*T, error) {
-	r := NewReader(b)
+func (c Codec[T]) Decode(b []byte) (*T, error) { return c.decode(b, shared.depth()) }
+
+func (c Codec[T]) decode(b []byte, limit int) (*T, error) {
+	r := newReader(b, limit)
 	m := new(T)
 	if err := c.Read(m, r); err != nil {
 		return nil, err

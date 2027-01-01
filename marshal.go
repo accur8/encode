@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -44,6 +45,13 @@ const DefaultRegisterRetry = time.Minute
 // DefaultSeenEvery is how often a context reports the hashes it used when MarshalConfig.SeenEvery is not set.
 const DefaultSeenEvery = time.Hour
 
+// DefaultMaxDepth is how many levels deep a message may nest when MarshalConfig.MaxDepth is not set.
+const DefaultMaxDepth = 1000
+
+// MaxDepthLimit is the greatest MarshalConfig.MaxDepth: a reader calls itself for each level of a type that holds
+// itself, and an error holds its place at each, so no setting passes this one number, the same in every library.
+const MaxDepthLimit = 2048
+
 // MarshalConfig is an app's choice of how its MarshalContext behaves.
 type MarshalConfig struct {
 	// Resolver is the app's schema registry; nil for none: a schema is then only what the program holds and what
@@ -63,6 +71,21 @@ type MarshalConfig struct {
 	// SeenEvery is how often the context tells the Resolver the hashes the program wrote or read since it last
 	// did (Resolver.Seen); 0 is DefaultSeenEvery. The first is told at once.
 	SeenEvery time.Duration
+	// MaxDepth is how many levels deep a message may nest (spec/README.md, sections 3 and 4): one that nests deeper is
+	// refused. 0 is DefaultMaxDepth. NewMarshalContext and Configure panic on one below 1 or past MaxDepthLimit. A
+	// reader made with no context (NewReader, Codec.Decode) takes the setting of the shared one, Marshal.
+	MaxDepth int
+}
+
+// maxDepth is the MaxDepth the configuration sets, and panics on one a reader cannot have.
+func (c MarshalConfig) maxDepth() int64 {
+	if c.MaxDepth == 0 {
+		return DefaultMaxDepth
+	}
+	if c.MaxDepth < 1 || c.MaxDepth > MaxDepthLimit {
+		panic(fmt.Sprintf("encode: the MaxDepth %d is refused: a MaxDepth is from 1 to %d", c.MaxDepth, MaxDepthLimit))
+	}
+	return int64(c.MaxDepth)
 }
 
 // maxSentSchemas bounds the schemas a process keeps from descriptors that callers send with their calls, which
@@ -82,6 +105,7 @@ type MarshalContext struct {
 	seen        map[string]struct{} // hashes written or read since the last report to the Resolver
 	seenAt      time.Time           // when the last report started
 	reporting   bool                // a report is under way
+	maxDepth    atomic.Int64        // config's MaxDepth, which every reader takes: read with no lock
 }
 
 type registration struct {
@@ -90,9 +114,10 @@ type registration struct {
 	failedAt time.Time // when the registry failed; zero while waiting and once confirmed. Guarded by mu.
 }
 
-// NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal.
+// NewMarshalContext is a MarshalContext of its own; a program uses the shared one, Marshal. It panics on a MaxDepth
+// that is refused.
 func NewMarshalContext(config MarshalConfig) *MarshalContext {
-	return &MarshalContext{
+	m := &MarshalContext{
 		config:      config,
 		schemas:     map[string]*Schema{},
 		sent:        map[string]*Schema{},
@@ -100,17 +125,25 @@ func NewMarshalContext(config MarshalConfig) *MarshalContext {
 		registered:  map[string]*registration{},
 		seen:        map[string]struct{}{},
 	}
+	m.maxDepth.Store(config.maxDepth())
+	return m
 }
+
+// depth is how many levels deep a message this context reads may nest.
+func (m *MarshalContext) depth() int { return int(m.maxDepth.Load()) }
 
 var shared = NewMarshalContext(MarshalConfig{})
 
 // Marshal is the process's MarshalContext, shared by everything in the process that reads or writes messages.
 func Marshal() *MarshalContext { return shared }
 
-// Configure sets the context's configuration. What the context holds is kept: a schema does not change.
+// Configure sets the context's configuration. What the context holds is kept: a schema does not change. It
+// panics on a MaxDepth that is refused, and the configuration stays as it was.
 func (m *MarshalContext) Configure(config MarshalConfig) {
+	depth := config.maxDepth()
 	m.mu.Lock()
 	m.config = config
+	m.maxDepth.Store(depth)
 	m.mu.Unlock()
 }
 
@@ -363,11 +396,13 @@ func (e *UnknownSchemaError) Error() string {
 // DecodeFrom reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the
 // codec's message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema,
 // which the context looks for as Schema does (spec section 10). A writer's hash nothing resolves is refused with an
-// UnknownSchemaError, or with PassUnknownSchema answered as Undecoded and no message.
+// UnknownSchemaError, or with PassUnknownSchema answered as Undecoded and no message. The message is held to m's
+// MaxDepth, as it is written and as it is transcoded.
 func DecodeFrom[T any](ctx context.Context, m *MarshalContext, c Codec[T], writer string, b []byte) (*T, *Undecoded, error) {
 	m.Seen(writer)
+	limit := m.depth()
 	if writer == c.Schema {
-		msg, err := c.Decode(b)
+		msg, err := c.decode(b, limit)
 		return msg, nil, err
 	}
 	reader, err := Own(m, c)
@@ -388,10 +423,10 @@ func DecodeFrom[T any](ctx context.Context, m *MarshalContext, c Codec[T], write
 	if err != nil {
 		return nil, nil, fmt.Errorf("%s: written under the schema %s, which this program cannot read: %w", c.Name, writer, err)
 	}
-	body, err := t.Transcode(b)
+	body, err := t.transcode(b, limit)
 	if err != nil {
 		return nil, nil, At(err, c.Name)
 	}
-	msg, err := c.Decode(body)
+	msg, err := c.decode(body, limit)
 	return msg, nil, err
 }

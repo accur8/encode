@@ -31,6 +31,50 @@ type vectorGroup struct {
 		Msgpack string `json:"msgpack"`
 		At      string `json:"at"`
 	} `json:"refused"`
+	Deep []struct {
+		About   string       `json:"about"`
+		JSON    repeatedText `json:"json"`
+		Msgpack repeatedText `json:"msgpack"`
+		Reads   repeatedText `json:"reads"`
+		Refused string       `json:"refused"`
+	} `json:"deep"`
+}
+
+// repeatedText is a long input by a rule: each text so many times over, once when times is not given.
+type repeatedText []struct {
+	Text  string `json:"text"`
+	Times *int   `json:"times"`
+}
+
+func (r repeatedText) text() string {
+	var b strings.Builder
+	for _, part := range r {
+		times := 1
+		if part.Times != nil {
+			times = *part.Times
+		}
+		b.WriteString(strings.Repeat(part.Text, times))
+	}
+	return b.String()
+}
+
+func (r repeatedText) bytes(t *testing.T) []byte {
+	b, err := hex.DecodeString(r.text())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// short is an error's start and end: the place of one met deep in a message is long.
+func short(err error) string {
+	if err == nil {
+		return "no error"
+	}
+	if s := err.Error(); len(s) > 300 {
+		return s[:100] + " ... " + s[len(s)-200:]
+	}
+	return err.Error()
 }
 
 func compact(t *testing.T, raw json.RawMessage) []byte {
@@ -151,6 +195,52 @@ func TestVectors(t *testing.T) {
 					t.Logf("%s group %d refused %d: %v", file, g, i, err)
 				} else if err == nil || !strings.HasPrefix(err.Error(), r.At) {
 					t.Errorf("%s: refused %d: %v; want an error at %q", where, i, err, r.At)
+				}
+			}
+			for _, d := range group.Deep {
+				if d.Refused != "" {
+					var err error
+					if d.JSON != nil {
+						_, err = s.DecodeJSON([]byte(d.JSON.text()), RefuseUnknown)
+					} else {
+						_, err = s.Decode(d.Msgpack.bytes(t))
+					}
+					if err == nil || !strings.HasSuffix(err.Error(), d.Refused) {
+						t.Errorf("%s: %s: %s; want the refusal %q", where, d.About, short(err), d.Refused)
+					}
+					continue
+				}
+				// Each form given is read, and the value is written in each.
+				var values []Value
+				for _, form := range []repeatedText{d.JSON, d.Reads} {
+					if form != nil {
+						v, err := s.DecodeJSON([]byte(form.text()), RefuseUnknown)
+						if err != nil {
+							t.Errorf("%s: %s: JSON: %s", where, d.About, short(err))
+							continue
+						}
+						values = append(values, v)
+					}
+				}
+				if d.Msgpack != nil {
+					v, err := s.Decode(d.Msgpack.bytes(t))
+					if err != nil {
+						t.Errorf("%s: %s: msgpack: %s", where, d.About, short(err))
+						continue
+					}
+					values = append(values, v)
+				}
+				for i, v := range values {
+					if d.JSON != nil {
+						if text, err := s.EncodeJSON(v); err != nil || string(text) != d.JSON.text() {
+							t.Errorf("%s: %s: value %d is written in JSON otherwise, %s", where, d.About, i, short(err))
+						}
+					}
+					if d.Msgpack != nil {
+						if b, err := s.Encode(v); err != nil || !bytes.Equal(b, d.Msgpack.bytes(t)) {
+							t.Errorf("%s: %s: value %d is written in msgpack otherwise, %s", where, d.About, i, short(err))
+						}
+					}
 				}
 			}
 		}
