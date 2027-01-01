@@ -43,7 +43,7 @@ final class Compiler {
     // A default is read by the field's own type, which is whole only now.
     for (var x : defaults) {
       try {
-        var r = new JsonReader(x.text.getBytes(StandardCharsets.UTF_8));
+        var r = new JsonReader(x.text.getBytes(StandardCharsets.UTF_8), false, MarshalConfig.DEFAULT_MAX_DEPTH);
         x.field.defaultValue = Values.readJson(x.field.type, r);
         r.done();
       } catch (EncodeException e) {

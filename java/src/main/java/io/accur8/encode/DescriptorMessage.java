@@ -65,12 +65,12 @@ public final class DescriptorMessage {
 
   /** A Descriptor from the JSON form. */
   public static Descriptor readJson(byte[] text) {
-    return descriptorOf(SCHEMA.decodeJson(text));
+    return descriptorOf(SCHEMA.decodeJson(text, false, MarshalConfig.DEFAULT_MAX_DEPTH));
   }
 
   /** A Descriptor from the msgpack form. */
   public static Descriptor read(byte[] b) {
-    return descriptorOf(SCHEMA.decode(b));
+    return descriptorOf(SCHEMA.decode(b, MarshalConfig.DEFAULT_MAX_DEPTH));
   }
 
   /** The Descriptor in the JSON form. */

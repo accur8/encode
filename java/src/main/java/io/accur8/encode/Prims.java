@@ -484,7 +484,12 @@ public final class Prims {
    * deep does not use the thread's stack.
    */
   static int jsonEnd(byte[] b, int from, int to) {
-    return new JsonScan(b, from, to).end();
+    return jsonEnd(b, from, to, Integer.MAX_VALUE);
+  }
+
+  /** jsonEnd, and -1 for a value that nests deeper than {@code limit} too. */
+  static int jsonEnd(byte[] b, int from, int to, int limit) {
+    return new JsonScan(b, from, to, limit).end();
   }
 
   /** Whether text is one JSON value, space around the value allowed. */

@@ -47,8 +47,12 @@ public final class Transcoder {
    * One message of the writer's schema in the reader's. A message of two schemas with one hash is answered as it is.
    */
   public byte[] transcode(byte[] msg) {
+    return transcode(msg, MarshalContext.SHARED.maxDepth());
+  }
+
+  byte[] transcode(byte[] msg, int limit) {
     if (root == null) return msg;
-    var r = new Reader(msg);
+    var r = new Reader(msg, limit);
     var w = new Writer(new Buf(msg.length));
     root.run(r, w);
     r.done();
@@ -135,6 +139,7 @@ public final class Transcoder {
 
     private void runRecord(Reader r, Writer w) {
       r.record(writer.fields.length, writer.name);
+      int depth = r.depth();
       // Where each of the writer's fields starts: the reader's order is not the writer's.
       var starts = new int[writer.fields.length];
       for (int k = 0; k < starts.length; k++) {
@@ -151,15 +156,15 @@ public final class Transcoder {
           w.nil();
           continue;
         }
-        var field = new Reader(r.b);
-        field.i = starts[f.from];
+        // A reader of its own at the field's place, as deep as the field is: r has read past the whole record.
+        var field = r.inner(r.b, starts[f.from], depth);
         try {
           if (f.writerField.hasDefault && field.nil()) {
             // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not be
             // the reader's: the writer's default, in the writer's form, is rewritten in its place.
             var d = new Writer();
             Values.write(f.writerField.type, d, f.writerField.defaultValue);
-            field = new Reader(d.toByteArray());
+            field = r.inner(d.toByteArray(), 0, depth);
           }
           f.plan.run(field, w);
         } catch (EncodeException e) {
@@ -188,7 +193,8 @@ public final class Transcoder {
       } else {
         w.arrayLen(2);
         w.integer(j);
-        // A writer's case with no fields: an empty record stands for them.
+        // A writer's case with no fields: an empty record stands for them, which is not the message's and is no level
+        // of it.
         parts[i].run(tagged ? r : new Reader(new byte[] {(byte) 0x90}), w);
       }
     }

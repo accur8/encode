@@ -9,20 +9,24 @@ final class JsonScan {
   private int i;
   private boolean[] stack = new boolean[32]; // true: an object. false: an array.
   private int depth = 0;
+  private final int limit;
 
-  JsonScan(byte[] b, int from, int to) {
+  /** limit: how deep the value may nest. */
+  JsonScan(byte[] b, int from, int to, int limit) {
+    this.limit = limit;
     this.b = b;
     this.i = from;
     this.to = to;
   }
 
-  /** Where the one value ends, or -1. */
+  /** Where the one value ends, or -1, for one that is not JSON and one that nests past the limit. */
   int end() {
     while (true) {
       // a value is next
       space();
       if (i >= to) return -1;
       boolean opened = false;
+      if ((b[i] == '{' || b[i] == '[') && depth >= limit) return -1;
       switch (b[i]) {
         case '{' -> {
           i++;

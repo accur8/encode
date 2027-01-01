@@ -84,6 +84,11 @@ public final class MarshalContext {
     return config;
   }
 
+  /** How many levels deep a message this context reads may nest. */
+  int maxDepth() {
+    return config.maxDepth();
+  }
+
   /**
    * Notes that the program wrote or read messages under these hashes (in hex). The context tells its resolver the hashes
    * it noted, in the background, at once the first time and then at most once per seenEvery; nothing waits on it, and
@@ -252,11 +257,13 @@ public final class MarshalContext {
    * Reads a message in msgpack that was written under the schema hash {@code writer} (64 hex digits) as the codec's
    * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the context
    * looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
-   * UnknownSchemaException, or with UnknownSchema.PASS answered Undecoded.
+   * UnknownSchemaException, or with UnknownSchema.PASS answered Undecoded. The message is held to this context's
+   * maxDepth, as it is written and as it is transcoded.
    */
   public <T> Decoded<T> decodeFrom(Codec<T> codec, String writer, byte[] bytes) {
     seen(writer);
-    if (writer.equals(codec.schema())) return new Decoded.Message<>(codec.decode(bytes));
+    int limit = maxDepth();
+    if (writer.equals(codec.schema())) return new Decoded.Message<>(codec.decode(bytes, limit));
     String under = codec.name() + ": written under the schema " + writer;
     Schema reader;
     try {
@@ -277,11 +284,11 @@ public final class MarshalContext {
     }
     byte[] transcoded;
     try {
-      transcoded = t.transcode(bytes);
+      transcoded = t.transcode(bytes, limit);
     } catch (EncodeException e) {
       throw e.at(codec.name());
     }
-    return new Decoded.Message<>(codec.decode(transcoded));
+    return new Decoded.Message<>(codec.decode(transcoded, limit));
   }
 
   /**

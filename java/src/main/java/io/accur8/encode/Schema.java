@@ -51,7 +51,11 @@ public final class Schema {
 
   /** One value from JSON text. passUnknown: a name a record does not have is read past. */
   public Object decodeJson(byte[] text, boolean passUnknown) {
-    var r = new JsonReader(text, passUnknown);
+    return decodeJson(text, passUnknown, MarshalContext.SHARED.maxDepth());
+  }
+
+  Object decodeJson(byte[] text, boolean passUnknown, int limit) {
+    var r = new JsonReader(text, passUnknown, limit);
     Object v = Values.readJson(root, r);
     r.done();
     return v;
@@ -66,7 +70,11 @@ public final class Schema {
 
   /** One value from the msgpack form. */
   public Object decode(byte[] b) {
-    var r = new Reader(b);
+    return decode(b, MarshalContext.SHARED.maxDepth());
+  }
+
+  Object decode(byte[] b, int limit) {
+    var r = new Reader(b, limit);
     Object v = Values.read(root, r);
     r.done();
     return v;

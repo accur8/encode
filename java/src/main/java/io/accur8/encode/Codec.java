@@ -107,7 +107,11 @@ public final class Codec<T> {
 
   /** The one message b holds, with nothing after the message. */
   public T decode(byte[] b) {
-    var r = new Reader(b);
+    return decode(b, MarshalContext.SHARED.maxDepth());
+  }
+
+  T decode(byte[] b, int limit) {
+    var r = new Reader(b, limit);
     T m = read.apply(r);
     try {
       r.done();
