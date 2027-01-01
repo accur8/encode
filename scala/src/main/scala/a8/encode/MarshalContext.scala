@@ -43,6 +43,9 @@ enum UnknownSchema {
   * down, or an environment with none, is not asked again at every write. timeout: how long one call to the resolver
   * may take. unknown: what reading does with a writer's hash nothing resolves. seenEvery: how often the context
   * tells the resolver the hashes the program wrote or read since it last did (Resolver.seen); the first at once.
+  * maxDepth: how many levels deep a message may nest (spec/README.md, sections 3 and 4), one that nests deeper being
+  * refused; an IllegalArgumentException for one below 1 or past MarshalConfig.maxDepthLimit. A reader made with no
+  * context (new Reader, Codec.decode) takes the setting of MarshalContext.shared.
   */
 final case class MarshalConfig(
     resolver: Option[Resolver] = None,
@@ -50,7 +53,22 @@ final case class MarshalConfig(
     retryAfter: java.time.Duration = java.time.Duration.ofMinutes(1),
     timeout: java.time.Duration = java.time.Duration.ofSeconds(5),
     unknown: UnknownSchema = UnknownSchema.Refuse,
-    seenEvery: java.time.Duration = java.time.Duration.ofHours(1))
+    seenEvery: java.time.Duration = java.time.Duration.ofHours(1),
+    maxDepth: Int = MarshalConfig.defaultMaxDepth) {
+  if (maxDepth < 1 || maxDepth > MarshalConfig.maxDepthLimit)
+    throw new IllegalArgumentException(s"encode: the maxDepth $maxDepth is refused: a maxDepth is from 1 to ${MarshalConfig.maxDepthLimit}")
+}
+
+object MarshalConfig {
+
+  /** How many levels deep a message may nest when nothing is set. */
+  val defaultMaxDepth = 1000
+
+  /** The greatest maxDepth: a reader calls itself for each level of a type that holds itself, so no setting passes this
+    * one number, the same in every library.
+    */
+  val maxDepthLimit = 2048
+}
 
 /** A message read by MarshalContext.decodeFrom: the message, or with UnknownSchema.Pass the bytes undecoded. */
 enum Decoded[+T] {
@@ -123,6 +141,9 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   def configure(c: MarshalConfig): Unit = config = c
 
   def currentConfig: MarshalConfig = config
+
+  /** How many levels deep a message this context reads may nest. */
+  private[encode] def maxDepth: Int = config.maxDepth
 
   /** The schema of a codec the program holds, compiled from the codec's descriptor once. */
   def own[T](codec: Codec[T]): Schema = {
@@ -235,11 +256,13 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   /** Reads a message in msgpack that was written under the schema hash `writer` (64 hex digits) as the codec's
     * message: as it is when the hash is the codec's, and otherwise transcoded from the writer's schema, which the
     * context looks for as schema does (spec section 10). A writer's hash nothing resolves is refused with an
-    * UnknownSchemaException, or with UnknownSchema.Pass answered Undecoded.
+    * UnknownSchemaException, or with UnknownSchema.Pass answered Undecoded. The message is held to this context's
+    * maxDepth, as it is written and as it is transcoded.
     */
   def decodeFrom[T](codec: Codec[T], writer: String, bytes: Array[Byte]): Decoded[T] = {
     seen(writer)
-    if (writer == codec.schema) Decoded.Message(codec.decode(bytes))
+    val limit = maxDepth
+    if (writer == codec.schema) Decoded.Message(codec.decode(bytes, limit))
     else {
       val reader =
         try own(codec)
@@ -249,7 +272,7 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
           val t =
             try transcoder(ws, reader)
             catch { case e: EncodeException => throw new EncodeException(s"${codec.name}: written under the schema $writer, which this program cannot read: ${e.getMessage}") }
-          Decoded.Message(codec.decode(Encode.at(codec.name)(t.transcode(bytes))))
+          Decoded.Message(codec.decode(Encode.at(codec.name)(t.transcode(bytes, limit)), limit))
         case (None, failure) =>
           if (config.unknown == UnknownSchema.Pass) Decoded.Undecoded(writer, bytes)
           else throw new UnknownSchemaException(codec.name, writer, failure)

@@ -37,8 +37,10 @@ final case class Codec[T](
   def encode(m: T): Array[Byte] = { val w = new Writer; write(w, m); w.toByteArray }
 
   /** The one message b holds, with nothing after the message. */
-  def decode(b: Array[Byte]): T = {
-    val r = new Reader(b)
+  def decode(b: Array[Byte]): T = decode(b, MarshalContext.shared.maxDepth)
+
+  private[encode] def decode(b: Array[Byte], limit: Int): T = {
+    val r = new Reader(b, limit)
     val m = read(r)
     Encode.at(name)(r.done())
     m

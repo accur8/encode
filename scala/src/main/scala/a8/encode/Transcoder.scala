@@ -26,10 +26,12 @@ final class Transcoder private (root: Transcoder.Plan) {
   /** One message of the writer's schema in the reader's. A message of two schemas with one hash is answered as it
     * is.
     */
-  def transcode(msg: Array[Byte]): Array[Byte] =
+  def transcode(msg: Array[Byte]): Array[Byte] = transcode(msg, MarshalContext.shared.maxDepth)
+
+  private[encode] def transcode(msg: Array[Byte], limit: Int): Array[Byte] =
     if (root == null) msg
     else {
-      val r = new Reader(msg)
+      val r = new Reader(msg, limit)
       val w = new Writer(new Buf(msg.length))
       root.run(r, w)
       r.done()
@@ -58,7 +60,9 @@ object Transcoder {
 
   private def nullable(n: Node): Boolean = n.kind == Node.Nullable || (n.kind == Node.Union && n.nullable)
 
-  private def at[A](where: String)(body: => A): A =
+  // Inlined, and runRecord's loop a while: a plan calls itself for each level of a message, and a closure at each
+  // level would take several times the thread's stack.
+  private inline def at[A](inline where: String)(inline body: A): A =
     try body catch { case e: EncodeException => throw e.at(where) }
 
   /** One field of the reader's record: the writer's field at position `from` in the writer's msgpack form, read by
@@ -107,6 +111,7 @@ object Transcoder {
 
     private def runRecord(r: Reader, w: Writer): Unit = {
       r.record(writerFields, writer.name)
+      val depth = r.depth
       // Where each of the writer's fields starts: the reader's order is not the writer's.
       val starts = new Array[Int](writerFields)
       var k = 0
@@ -117,20 +122,23 @@ object Transcoder {
       }
       val end = r.i
       w.arrayLen(fields.length)
-      for (f <- fields) {
+      k = 0
+      while (k < fields.length) {
+        val f = fields(k)
         if (f.from < 0) w.nil()
         else {
-          var field = new Reader(r.b)
-          field.i = starts(f.from)
+          // A reader of its own at the field's place, as deep as the field is: r has read past the whole record.
+          var field = r.inner(r.b, starts(f.from), depth)
           if (f.writerField.hasDefault && field.nil()) {
             // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not
             // be the reader's: the writer's default, in the writer's form, is rewritten in its place.
             val d = new Writer
             at(reader.name + "." + f.readerField.name)(Values.write(f.writerField.tpe, d, f.writerField.default))
-            field = new Reader(d.toByteArray)
+            field = r.inner(d.toByteArray, 0, depth)
           }
           at(reader.name + "." + f.readerField.name)(f.plan.run(field, w))
         }
+        k += 1
       }
       r.i = end
     }
@@ -148,7 +156,8 @@ object Transcoder {
       } else {
         w.arrayLen(2)
         w.int(j)
-        // A writer's case with no fields: an empty record stands for them.
+        // A writer's case with no fields: an empty record stands for them, which is not the message's and is no level
+        // of it.
         cases(i.toInt).run(if (tagged) r else new Reader(Array(0x90.toByte)), w)
       }
     }

@@ -118,8 +118,11 @@ final class Schema private[encode] (private[encode] val root: Node, val canonica
   /** One value from JSON text. passUnknown: a name a record does not have is read past, where otherwise the
     * name is refused.
     */
-  def decodeJson(text: Array[Byte], passUnknown: Boolean = false): Any = {
-    val r = new JsonReader(text, passUnknown)
+  def decodeJson(text: Array[Byte], passUnknown: Boolean = false): Any =
+    decodeJson(text, passUnknown, MarshalContext.shared.maxDepth)
+
+  private[encode] def decodeJson(text: Array[Byte], passUnknown: Boolean, limit: Int): Any = {
+    val r = new JsonReader(text, passUnknown, limit)
     val v = Values.readJson(root, r)
     r.done()
     v
@@ -133,8 +136,10 @@ final class Schema private[encode] (private[encode] val root: Node, val canonica
   }
 
   /** One value from the msgpack form. */
-  def decode(b: Array[Byte]): Any = {
-    val r = new Reader(b)
+  def decode(b: Array[Byte]): Any = decode(b, MarshalContext.shared.maxDepth)
+
+  private[encode] def decode(b: Array[Byte], limit: Int): Any = {
+    val r = new Reader(b, limit)
     val v = Values.read(root, r)
     r.done()
     v
@@ -242,7 +247,7 @@ object Schema {
       // A default is read by the field's own type, which is whole only now.
       for ((field, text, path) <- defaults) {
         try {
-          val r = new JsonReader(text.text.getBytes(StandardCharsets.UTF_8))
+          val r = new JsonReader(text.text.getBytes(StandardCharsets.UTF_8), false, MarshalConfig.defaultMaxDepth)
           field.default = Values.readJson(field.tpe, r)
           r.done()
         } catch { case e: EncodeException => throw e.at(s"$path: the default ${text.text}") }

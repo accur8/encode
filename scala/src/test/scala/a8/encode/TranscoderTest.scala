@@ -17,7 +17,14 @@ class TranscoderTest extends munit.FunSuite {
         Field("about", Type.Str), Field("writer", Type.Json), Field("reader", Type.Json),
         Field("refused", Type.Str, Some(Json("\"\""))),
         Field("messages", Type.List(Type.Named("Message")), Some(Json("[]"))),
-        Field("refusedMessages", Type.List(Type.Named("RefusedMessage")), Some(Json("[]")))))),
+        Field("refusedMessages", Type.List(Type.Named("RefusedMessage")), Some(Json("[]"))),
+        Field("deep", Type.List(Type.Named("Deep")), Some(Json("[]")))))),
+      Declared("Deep", Shape.Record(Vector(
+        Field("about", Type.Str), Field("msgpack", Type.Named("Parts")), Field("reader", Type.Union(Vector(Type.Named("Parts"), Type.Null))),
+        Field("refused", Type.Union(Vector(Type.Str, Type.Null)))))),
+      Declared("Part", Shape.Record(Vector(Field("text", Type.Str), Field("times", Type.Int, Some(Json("1")))))),
+      // a long input by a rule: each part's text so many times over
+      Declared("Parts", Shape.Over(Type.List(Type.Named("Part")))),
       Declared("Message", Shape.Record(Vector(
         Field("writer", Type.Json, Some(Json("null"))), Field("writerMsgpack", Type.Str, Some(Json("\"\""))), Field("reader", Type.Json)))),
       Declared("RefusedMessage", Shape.Record(Vector(Field("writer", Type.Json), Field("at", Type.Str)))))))
@@ -71,6 +78,17 @@ class TranscoderTest extends munit.FunSuite {
             val e = intercept[EncodeException](t.transcode(packed))
             assert(e.getMessage.startsWith(m(1).asInstanceOf[String]), s"refused message $i: ${e.getMessage}; want an error at ${m(1)}")
           }
+          for (d <- g(6).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields)) {
+            val packed = unhex(TranscoderTest.repeated(d(1)))
+            if (d(3) != null) {
+              val error = intercept[EncodeException](t.transcode(packed)).getMessage
+              assert(error.endsWith(d(3).asInstanceOf[String]), s"${d(0)}: ...${error.takeRight(200)}; want \"${d(3)}\"")
+            } else {
+              val out = t.transcode(packed)
+              assert(java.util.Arrays.equals(out, unhex(TranscoderTest.repeated(d(2)))), s"${d(0)}: rewritten otherwise")
+              reader.decode(out)
+            }
+          }
           // Every message cut short is refused, never read past its end.
           for (m <- g(4).asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields) if m(1).asInstanceOf[String].isEmpty) {
             val packed = writer.encode(writer.decodeJson(m(0).asInstanceOf[Json].text.getBytes(UTF_8)))
@@ -86,4 +104,11 @@ class TranscoderTest extends munit.FunSuite {
     val msg = Array[Byte](1, 2, 3)
     assert(Transcoder(s, s).transcode(msg) eq msg)
   }
+}
+
+object TranscoderTest {
+
+  /** A long input by a rule: each part's text so many times over (vectors/README.md). */
+  def repeated(parts: Any): String =
+    parts.asInstanceOf[Vector[Any]].map(_.asInstanceOf[Record].fields).map(p => p(0).asInstanceOf[String] * p(1).asInstanceOf[Long].toInt).mkString
 }

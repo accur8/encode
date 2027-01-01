@@ -428,9 +428,10 @@ object Prims {
 
   /** Where the JSON value that begins at b(from) ends, or -1 when the bytes from there are not one JSON value by
     * JSON's grammar. No space before the value is read. The value's nesting is held in a stack of its own, so a
-    * value nested deep does not use the thread's stack.
+    * value nested deep does not use the thread's stack. limit: how deep the value may nest; the answer for one that
+    * nests deeper is -1.
     */
-  def jsonEnd(b: Array[Byte], from: Int, to: Int): Int = {
+  def jsonEnd(b: Array[Byte], from: Int, to: Int, limit: Int = Int.MaxValue): Int = {
     var i = from
     var stack = new Array[Boolean](32) // true: an object. false: an array.
     var depth = 0
@@ -499,6 +500,7 @@ object Prims {
       space()
       if (i >= to) return -1
       var opened = false
+      if (depth >= limit && (b(i) == '{' || b(i) == '[')) return -1
       (b(i): @annotation.switch) match {
         case '{' =>
           i += 1; space()

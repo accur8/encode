@@ -36,10 +36,10 @@ object DescriptorMessage {
   lazy val schema: Schema = Schema.compile(ofDescriptor)
 
   /** A Descriptor from the JSON form. */
-  def readJson(text: Array[Byte]): Descriptor = descriptorOf(schema.decodeJson(text))
+  def readJson(text: Array[Byte]): Descriptor = descriptorOf(schema.decodeJson(text, false, MarshalConfig.defaultMaxDepth))
 
   /** A Descriptor from the msgpack form. */
-  def read(b: Array[Byte]): Descriptor = descriptorOf(schema.decode(b))
+  def read(b: Array[Byte]): Descriptor = descriptorOf(schema.decode(b, MarshalConfig.defaultMaxDepth))
 
   /** The Descriptor in the JSON form. */
   def json(d: Descriptor): Array[Byte] = schema.encodeJson(valueOf(d))
