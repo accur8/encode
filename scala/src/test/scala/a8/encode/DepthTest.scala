@@ -128,7 +128,7 @@ class DepthTest extends munit.FunSuite {
   test("a context's setting holds for what it reads, of the codec's schema and of another") {
     val first = codec()
     val later = codec(Field("added", Type.Int, Some(Json("7"))))
-    for (limit <- Seq(1, 50, 1500, MarshalConfig.maxDepthLimit)) {
+    for (limit <- Seq(1, 50, 300, MarshalConfig.maxDepthLimit)) {
       val m = new MarshalContext(MarshalConfig(maxDepth = limit))
       m.own(first) // a descriptor is not held to the setting
       for (reader <- Seq(first, later)) {
@@ -146,24 +146,43 @@ class DepthTest extends munit.FunSuite {
     refusedEnding("one level more", tooDeep(max, max * 8))(s.decodeJson(text(max + 1), false, max))
   }
 
+  test("a message as deep as the default is read, transcoded and written on a stack of 1 MB, a thread's default on Linux") {
+    var failure: Throwable = null
+    val t = new Thread(null, () =>
+      try {
+        val limit = MarshalConfig.defaultMaxDepth
+        val (first, later) = (codec(), codec(Field("added", Type.Int, Some(Json("7")))))
+        val m = new MarshalContext()
+        m.own(first)
+        for (reader <- Seq(first, later)) {
+          val Decoded.Message(v) = m.decodeFrom(reader, first.schema, links(limit)): @unchecked
+          reader.decodeJson(reader.encodeJson(v))
+          refusedEnding("one level more", tooDeep(limit, limit))(m.decodeFrom(reader, first.schema, links(limit + 1)))
+        }
+      } catch { case e: Throwable => failure = e }, "small", 1 << 20)
+    t.start()
+    t.join()
+    if (failure != null) throw failure
+  }
+
   test("a reader with no context takes the shared context's setting") {
     val c = codec()
     val before = MarshalContext.shared.currentConfig
     try {
-      MarshalContext.shared.configure(before.copy(maxDepth = 1200))
-      c.decode(links(1200))
-      refusedEnding("the codec", tooDeep(1200, 1200))(c.decode(links(1201)))
-      refused("a reader", tooDeep(1200, 1200))(new Reader(links(1201)).skip())
-      refused("a JSON reader", tooDeep(1200, 1200))(new JsonReader(("[" * 1201).getBytes(UTF_8)).skip())
+      MarshalContext.shared.configure(before.copy(maxDepth = 300))
+      c.decode(links(300))
+      refusedEnding("the codec", tooDeep(300, 300))(c.decode(links(301)))
+      refused("a reader", tooDeep(300, 300))(new Reader(links(301)).skip())
+      refused("a JSON reader", tooDeep(300, 300))(new JsonReader(("[" * 301).getBytes(UTF_8)).skip())
     } finally MarshalContext.shared.configure(before)
-    assertEquals(MarshalConfig.defaultMaxDepth, 1000)
-    refusedEnding("the default", tooDeep(1000, 1000))(c.decode(links(1001)))
+    assertEquals(MarshalConfig.defaultMaxDepth, 256)
+    refusedEnding("the default", tooDeep(256, 256))(c.decode(links(257)))
   }
 
   test("a setting past the maximum or below one is refused") {
-    for (depth <- Seq(2049, Int.MaxValue, 0, -1)) {
+    for (depth <- Seq(1001, Int.MaxValue, 0, -1)) {
       val error = intercept[IllegalArgumentException](MarshalConfig(maxDepth = depth)).getMessage
-      assertEquals(error, s"encode: the maxDepth $depth is refused: a maxDepth is from 1 to 2048")
+      assertEquals(error, s"encode: the maxDepth $depth is refused: a maxDepth is from 1 to 1000")
     }
   }
 }

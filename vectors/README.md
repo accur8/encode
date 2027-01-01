@@ -16,11 +16,12 @@ for a text that is not JSON; or `msgpack`, in hex. `at` is what the error starts
 and is not how a writer writes it) are each a list of parts, and the input is the parts one after the other, each its
 `text` so many `times` over, once when `times` is not given:
 
-    {"about": "1,000 levels", "msgpack": [{"text": "93c0c0", "times": 1000}, {"text": "c0"}]}
+    {"about": "256 levels", "msgpack": [{"text": "93c0c0", "times": 256}, {"text": "c0"}]}
 
 With no `refused`, each form given is read, and each value read is written as `json` and as `msgpack` where the vector
 has them. With `refused`, the one form given is refused, and the error ends with `refused`: the place before it is as long
-as the message is deep. The vectors are for the default max depth, 1,000.
+as the message is deep. The vectors are for the default max depth, 256, which is one number in every library. A library's
+own maximum is held by the library's own tests, as no other library need take a message as deep.
 
 A group of a file here may instead hold `refusedDescriptor`, and then nothing but its descriptor: the error,
 whole, with which a library refuses to compile the descriptor.

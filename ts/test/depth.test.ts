@@ -142,7 +142,7 @@ const links = (n: number): Uint8Array => {
 test("a context's setting holds for what it reads, of the codec's schema and of another", async () => {
   const first = linkCodec("");
   const later = linkCodec('{"name":"added","type":"Int","default":{"value":7},"aliases":null},');
-  for (const limit of [1, 50, 1500, MAX_DEPTH_LIMIT]) {
+  for (const limit of [1, 50, 300, MAX_DEPTH_LIMIT]) {
     const m = new MarshalContext({ maxDepth: limit });
     m.own(first); // a descriptor is not held to the setting
     for (const reader of [first, later]) {
@@ -169,25 +169,25 @@ test("a reader with no context takes the shared context's setting", () => {
   const codec = linkCodec("");
   const before = MarshalContext.shared.currentConfig();
   try {
-    MarshalContext.shared.configure({ ...before, maxDepth: 1200 });
-    codec.decode(links(1200));
-    refused("the codec", tooDeep(1200, 1200), () => codec.decode(links(1201)), true);
-    refused("a reader", tooDeep(1200, 1200), () => new Reader(links(1201)).skip());
-    refused("a JSON reader", tooDeep(1200, 1200), () => new JsonReader("[".repeat(1201)).skip());
+    MarshalContext.shared.configure({ ...before, maxDepth: 300 });
+    codec.decode(links(300));
+    refused("the codec", tooDeep(300, 300), () => codec.decode(links(301)), true);
+    refused("a reader", tooDeep(300, 300), () => new Reader(links(301)).skip());
+    refused("a JSON reader", tooDeep(300, 300), () => new JsonReader("[".repeat(301)).skip());
     new MarshalContext({ maxDepth: 5 });
-    codec.decode(links(1200));
+    codec.decode(links(300));
   } finally {
     MarshalContext.shared.configure(before);
   }
-  assert.equal(DEFAULT_MAX_DEPTH, 1000);
-  refused("the default", tooDeep(1000, 1000), () => codec.decode(links(1001)), true);
+  assert.equal(DEFAULT_MAX_DEPTH, 256);
+  refused("the default", tooDeep(256, 256), () => codec.decode(links(257)), true);
 });
 
 test("a setting past the maximum or below one is refused, and the configuration stays as it was", () => {
-  for (const depth of [2049, Infinity, 0, -1, 1.5, NaN]) {
+  for (const depth of [1501, Infinity, 0, -1, 1.5, NaN]) {
     const m = new MarshalContext({ maxDepth: 9 });
     for (const set of [() => new MarshalContext({ maxDepth: depth }), () => m.configure({ maxDepth: depth })])
-      assert.throws(set, (e: unknown) => e instanceof RangeError && e.message === `encode: the maxDepth ${depth} is refused: a maxDepth is from 1 to 2048`, String(depth));
+      assert.throws(set, (e: unknown) => e instanceof RangeError && e.message === `encode: the maxDepth ${depth} is refused: a maxDepth is from 1 to 1500`, String(depth));
     assert.equal(m.currentConfig().maxDepth, 9);
   }
 });

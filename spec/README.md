@@ -146,12 +146,13 @@ ends agree on a message's fields and their order by the schema hash.
   a reader that holds the writer's text and its own maps the writer's index to its own by name.
 - Bytes after the end of the message are an error.
 - msgpack float, ext and the reserved byte 0xc1 are not part of the form.
-- A message nests no deeper than the reader's *max depth* (section 11), 1,000 levels when nothing is set. A level is an
+- A message nests no deeper than the reader's *max depth* (section 11), 256 levels when nothing is set. A level is an
   array or a map that is open, an empty one too, so a `Num`, a `Money`, a union's member and an enum's case with fields
   are each a level, and the record of a case's fields is one more. A message as deep as the limit is read; an opening
   one level deeper is an error that names the limit and the byte of the opening: `the message nests deeper than the
-  limit of 1000 levels at byte 1000`. What a reader reads past is counted as what it reads. A `Json` is a str, and the
-  inside of its text is not counted. A writer does not check how deep the message it writes nests.
+  limit of 256 levels at byte 256`. What a reader reads past is counted as what it reads. A `Json` is a str, and the
+  inside of its text is not counted. A writer does not check how deep the message it writes nests: a message deeper than
+  a receiver's limit is refused by that receiver, whatever the writer's own limit is.
 
 A reader of msgpack fails at the first problem, and the error says where in the message the problem is: the
 message's name, then the fields down to the value. A reader does not mend a message.
@@ -246,7 +247,8 @@ libraries differ, the point says how.
 1. A `Str` that is not valid UTF-8: in msgpack, and in JSON.
 2. An object with two members of one name, or two that differ only in letter case.
 3. A `Map` with one key twice.
-4. A limit on how long a string is. (Settled: how deep a message nests, sections 3, 4 and 11.)
+4. A limit on how long a string is. (Settled: how deep a message nests, sections 3, 4 and 11: one default, and a
+   maximum that is each library's own.)
 5. The mark a model puts on a field whose `Int` values reach 2^53, so that a generated TypeScript codec holds the
    field as a bigint (section 1, an `Int` in TypeScript): the mark is not built, and its form (an annotation on the
    field, or an opaque type the generators know) is not decided.
@@ -491,7 +493,7 @@ most *seen every* for any running program.
 | retry after | how long after a failed registration the next is tried: the first write that long or longer after the failure registers again, and the writes before it do not, so a registry that is down, or an environment with none, is not asked at every write | 1 minute |
 | timeout | how long one call to the resolver may take | 5 seconds |
 | seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
-| max depth | how many levels deep a message may nest (sections 3 and 4): 1 to 2,048. A value below or above is refused where it is set, so no setting passes the maximum | 1,000 |
+| max depth | how many levels deep a message may nest (sections 3 and 4): 1 to the library's own maximum (below). A value below or above is refused where it is set, so no setting passes the maximum | 256 |
 | max schema text | how many bytes long a schema's canonical text may be, and the schema's defaults (section 8): 1 to 1,048,576. A value below or above is refused where it is set, so no setting passes the maximum | 65,536 |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
 
@@ -499,6 +501,23 @@ most *seen every* for any running program.
 how many. A program changes it on its marshal context. A message the context reads is held to the context's own; a
 reader made with no context (a reader by itself, a codec's decode, in either form) is held to the shared context's. A
 descriptor is held to 100 levels (section 8), whatever the setting, so a program that sets a low one still reads schemas.
+
+The default is one number in every library, so a message of 256 levels or fewer is read by every receiver that sets
+nothing lower. It is under half of the least that overflowed a stack of 512 KB, 576 levels in Java, and the deepest message
+measured has 13 levels. The maximum is each library's own, from what its language's stack was measured to take (2026-12-31,
+on Linux, each run a fresh process). A program that raises its max depth reads deeper messages, and its receivers read
+them only when they raise theirs: a receiver whose maximum is lower cannot.
+
+| | Maximum | Why |
+|---|---|---|
+| Go | 2,048 | No reader overflowed its stack at 32,768 levels, the deepest tried. What holds it down is memory: an error holds its place at each level, so refusing one message takes memory that grows with the square of the depth, some 9 MB at 2,048 levels by calculation |
+| TypeScript | 1,500 | The least that overflowed: 1,936 levels in Node, 1,968 in Chromium, 3,584 in Firefox, 10,112 in WebKit |
+| Scala | 1,000 | The least that overflowed: 1,712 levels on a thread's default stack, 768 on one of 512 KB. The number is Java's, as both run on the JVM |
+| Java | 1,000 | The least that overflowed: 1,080 levels on a thread's default stack, 576 on one of 512 KB |
+
+A program on the JVM that sets more than the default gives the threads that read messages the stack for it. On Apple
+silicon a message of 256 levels overflows a stack of 512 KB in both libraries of the JVM; a thread's default there is 2 MB,
+and a program there that gives its threads less than 1 MB sets a lower max depth.
 
 *Max schema text* is there because the canonical text is made whole to be hashed, and a caller's descriptor chooses how
 long. A schema the context compiles, its own, a caller's or the resolver's, is held to the context's setting; one

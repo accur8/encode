@@ -82,14 +82,14 @@ class MsgpackTest extends munit.FunSuite {
         ("arrays", Seq(0x91), (_: Int) => bytes(0xc0)),
         ("maps, each the value of one", Seq(0x81, 0x01), (_: Int) => bytes(0xc0)),
         ("maps, each the key of one", Seq(0x81), (levels: Int) => new Array[Byte](levels + 1)))) {
-      val r = new Reader(deep(1000, opening*) ++ end(1000) ++ bytes(0x07))
+      val r = new Reader(deep(256, opening*) ++ end(256) ++ bytes(0x07))
       r.skip()
       assertEquals(r.int(), 7L, name)
       r.done()
-      for (levels <- Seq(1001, 1000000))
-        refused(name, s"the message nests deeper than the limit of 1000 levels at byte ${1000 * opening.length}")(new Reader(deep(levels, opening*) ++ end(levels)).skip())
+      for (levels <- Seq(257, 1000000))
+        refused(name, s"the message nests deeper than the limit of 256 levels at byte ${256 * opening.length}")(new Reader(deep(levels, opening*) ++ end(levels)).skip())
     }
-    refused("arrays cut short", "an array of 1 values at byte 900, and the message has 0 bytes left")(new Reader(deep(900, 0x91)).skip())
+    refused("arrays cut short", "an array of 1 values at byte 200, and the message has 0 bytes left")(new Reader(deep(200, 0x91)).skip())
   }
 
   test("each value is read past to its end, and a value cut short or of no type is refused where it is") {

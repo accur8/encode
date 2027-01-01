@@ -334,7 +334,7 @@ func TestMaxDepthSetting(t *testing.T) {
 		refused("another schema", err, limit)
 	}
 	defer Marshal().Configure(Marshal().Config())
-	for _, limit := range []int{5, 1200} {
+	for _, limit := range []int{5, 300} {
 		Marshal().Configure(MarshalConfig{MaxDepth: limit})
 		if _, err := codec.Decode(links(limit)); err != nil {
 			t.Errorf("%d levels: %s", limit, short(err))
@@ -378,6 +378,9 @@ func TestJSONMaxDepth(t *testing.T) {
 
 // TestMaxDepthRefused: a setting past the hard maximum or below one level is refused where it is configured.
 func TestMaxDepthRefused(t *testing.T) {
+	if DefaultMaxDepth != 256 || MaxDepthLimit != 2048 {
+		t.Errorf("the default is %d and the maximum %d", DefaultMaxDepth, MaxDepthLimit)
+	}
 	for _, depth := range []int{MaxDepthLimit + 1, 1 << 40, -1} {
 		want := fmt.Sprintf("encode: the MaxDepth %d is refused: a MaxDepth is from 1 to 2048", depth)
 		m := NewMarshalContext(MarshalConfig{MaxDepth: 9})

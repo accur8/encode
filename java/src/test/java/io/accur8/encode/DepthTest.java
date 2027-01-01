@@ -169,7 +169,7 @@ class DepthTest {
   void aContextsSettingHoldsForWhatItReads() {
     var codec = codec("");
     var later = codec("{\"name\":\"added\",\"type\":\"Int\",\"default\":{\"value\":7},\"aliases\":null},");
-    for (int limit : new int[] {1, 50, 1500, MarshalConfig.MAX_DEPTH_LIMIT}) {
+    for (int limit : new int[] {1, 50, 300, MarshalConfig.MAX_DEPTH_LIMIT}) {
       var m = new MarshalContext(MarshalConfig.DEFAULT.withMaxDepth(limit));
       m.own(codec); // a descriptor is not held to the setting
       for (var reader : List.of(codec, later)) {
@@ -188,29 +188,54 @@ class DepthTest {
     refusedEnding("one level more", tooDeep(max, max * 8), () -> s.decodeJson(utf8("{\"next\":".repeat(max + 1) + "null" + "}".repeat(max + 1)), false, max));
   }
 
+  /** 1 MB is a thread's default stack on Linux. */
+  @Test
+  void aMessageAsDeepAsTheDefaultIsReadTranscodedAndWrittenOnAStackOf1MB() throws InterruptedException {
+    var failure = new Throwable[1];
+    var t = new Thread(null, () -> {
+      try {
+        int limit = MarshalConfig.DEFAULT_MAX_DEPTH;
+        var first = codec("");
+        var later = codec("{\"name\":\"added\",\"type\":\"Int\",\"default\":{\"value\":7},\"aliases\":null},");
+        var m = new MarshalContext();
+        m.own(first);
+        for (var reader : List.of(first, later)) {
+          var read = (Decoded.Message<Object>) m.decodeFrom(reader, first.schema(), links(limit));
+          reader.decodeJson(reader.encodeJson(read.value()));
+          refusedEnding("one level more", tooDeep(limit, limit), () -> m.decodeFrom(reader, first.schema(), links(limit + 1)));
+        }
+      } catch (Throwable e) {
+        failure[0] = e;
+      }
+    }, "small", 1 << 20);
+    t.start();
+    t.join();
+    assertNull(failure[0], () -> String.valueOf(failure[0]));
+  }
+
   @Test
   void aReaderWithNoContextTakesTheSharedContextsSetting() {
     var codec = codec("");
     var before = MarshalContext.SHARED.config();
     try {
       // not below what the tests that run beside this one read
-      MarshalContext.SHARED.configure(before.withMaxDepth(1200));
-      codec.decode(links(1200));
-      refusedEnding("the codec", tooDeep(1200, 1200), () -> codec.decode(links(1201)));
-      refused("a reader", tooDeep(1200, 1200), () -> new Reader(links(1201)).skip());
-      refused("a JSON reader", tooDeep(1200, 1200), () -> new JsonReader(utf8("[".repeat(1201))).skip());
+      MarshalContext.SHARED.configure(before.withMaxDepth(300));
+      codec.decode(links(300));
+      refusedEnding("the codec", tooDeep(300, 300), () -> codec.decode(links(301)));
+      refused("a reader", tooDeep(300, 300), () -> new Reader(links(301)).skip());
+      refused("a JSON reader", tooDeep(300, 300), () -> new JsonReader(utf8("[".repeat(301))).skip());
     } finally {
       MarshalContext.SHARED.configure(before);
     }
-    assertEquals(1000, MarshalConfig.DEFAULT_MAX_DEPTH);
-    refusedEnding("the default", tooDeep(1000, 1000), () -> codec.decode(links(1001)));
+    assertEquals(256, MarshalConfig.DEFAULT_MAX_DEPTH);
+    refusedEnding("the default", tooDeep(256, 256), () -> codec.decode(links(257)));
   }
 
   @Test
   void aSettingPastTheMaximumOrBelowOneIsRefused() {
-    for (int depth : new int[] {2049, Integer.MAX_VALUE, 0, -1}) {
+    for (int depth : new int[] {1001, Integer.MAX_VALUE, 0, -1}) {
       String error = assertThrows(IllegalArgumentException.class, () -> MarshalConfig.DEFAULT.withMaxDepth(depth)).getMessage();
-      assertEquals("encode: the maxDepth " + depth + " is refused: a maxDepth is from 1 to 2048", error);
+      assertEquals("encode: the maxDepth " + depth + " is refused: a maxDepth is from 1 to 1000", error);
     }
   }
 }

@@ -45,11 +45,15 @@ const DefaultRegisterRetry = time.Minute
 // DefaultSeenEvery is how often a context reports the hashes it used when MarshalConfig.SeenEvery is not set.
 const DefaultSeenEvery = time.Hour
 
-// DefaultMaxDepth is how many levels deep a message may nest when MarshalConfig.MaxDepth is not set.
-const DefaultMaxDepth = 1000
+// DefaultMaxDepth is how many levels deep a message may nest when MarshalConfig.MaxDepth is not set: the same in every
+// library, so a message within it is read by each. 256 is under half of what overflowed a 512 KB stack in the libraries of
+// the JVM, measured on Linux (576 levels), and some twenty times the deepest message measured (13).
+const DefaultMaxDepth = 256
 
-// MaxDepthLimit is the greatest MarshalConfig.MaxDepth: a reader calls itself for each level of a type that holds
-// itself, and an error holds its place at each, so no setting passes this one number, the same in every library.
+// MaxDepthLimit is the greatest MarshalConfig.MaxDepth, which no setting passes, and is this library's own
+// (spec/README.md, section 11). No reader overflowed its stack at 32,768 levels, the deepest tried: what holds it down is
+// memory, as an error holds its place at each level. Refusing one ErrorNode of 2,048 levels takes some 9 MB, by
+// calculation, and the memory grows with the square of the depth.
 const MaxDepthLimit = 2048
 
 // DefaultMaxSchemaText is how many bytes long a schema's canonical text may be when MarshalConfig.MaxSchemaText is not

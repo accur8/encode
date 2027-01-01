@@ -251,14 +251,14 @@ func TestSkipDeep(t *testing.T) {
 		if i, err := r.Int(); err != nil || i != 7 || r.Done() != nil {
 			t.Fatalf("%s: the value after is %d, %v", name, i, err)
 		}
-		want := fmt.Sprintf("the message nests deeper than the limit of 1000 levels at byte %d", DefaultMaxDepth*len(form.opening))
+		want := fmt.Sprintf("the message nests deeper than the limit of %d levels at byte %d", DefaultMaxDepth, DefaultMaxDepth*len(form.opening))
 		for _, levels := range []int{DefaultMaxDepth + 1, 1_000_000} {
 			if err := NewReader(message(levels)).Skip(); err == nil || err.Error() != want {
 				t.Errorf("%s, %d levels: %v; want %q", name, levels, err, want)
 			}
 		}
 	}
-	if err := NewReader(bytes.Repeat([]byte{0x91}, 900)).Skip(); err == nil || err.Error() != "an array of 1 values at byte 900, and the message has 0 bytes left" {
+	if err := NewReader(bytes.Repeat([]byte{0x91}, 200)).Skip(); err == nil || err.Error() != "an array of 1 values at byte 200, and the message has 0 bytes left" {
 		t.Fatalf("arrays cut short: %v", err)
 	}
 }

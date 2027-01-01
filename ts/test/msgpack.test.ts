@@ -111,14 +111,14 @@ test("a value is read past without the call stack, no deeper than the limit", ()
     ["maps, each the value of one", [0x81, 0x01], () => 1],
     ["maps, each the key of one", [0x81], (levels: number) => levels + 1],
   ] as const) {
-    const r = new Reader(deep(1000, end(1000), ...opening));
+    const r = new Reader(deep(256, end(256), ...opening));
     r.skip();
     assert.equal(r.int(), 7, name);
     r.done();
-    for (const levels of [1001, 1_000_000])
-      refused(name, `the message nests deeper than the limit of 1000 levels at byte ${1000 * opening.length}`, () => new Reader(deep(levels, end(levels), ...opening)).skip());
+    for (const levels of [257, 1_000_000])
+      refused(name, `the message nests deeper than the limit of 256 levels at byte ${256 * opening.length}`, () => new Reader(deep(levels, end(levels), ...opening)).skip());
   }
-  refused("arrays cut short", "an array of 1 values at byte 900, and the message has 0 bytes left", () => new Reader(deep(900, 0, 0x91).subarray(0, 900)).skip());
+  refused("arrays cut short", "an array of 1 values at byte 200, and the message has 0 bytes left", () => new Reader(deep(200, 0, 0x91).subarray(0, 200)).skip());
 });
 
 test("each value is read past to its end, and a value cut short or of no type is refused where it is", () => {

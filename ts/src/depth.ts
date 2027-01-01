@@ -3,13 +3,17 @@
 
 import { EncodeError } from "./prims.js";
 
-/** How many levels deep a message may nest when MarshalConfig.maxDepth is absent. */
-export const DEFAULT_MAX_DEPTH = 1000;
-
-/** The greatest MarshalConfig.maxDepth: a reader calls itself for each level of a type that holds itself, so no setting
- * passes this one number, the same in every library.
+/** How many levels deep a message may nest when MarshalConfig.maxDepth is absent: the same in every library, so a message
+ * within it is read by each. 256 is under half of what overflowed a 512 KB stack in the libraries of the JVM, measured on
+ * Linux (576 levels), and some twenty times the deepest message measured (13).
  */
-export const MAX_DEPTH_LIMIT = 2048;
+export const DEFAULT_MAX_DEPTH = 256;
+
+/** The greatest MarshalConfig.maxDepth, which no setting passes, and is this library's own (../spec/README.md, section 11):
+ * a reader calls itself for each level of a type that holds itself. The least that overflowed the call stack was 1,936
+ * levels in Node and 1,968 in Chromium; Firefox and WebKit took more.
+ */
+export const MAX_DEPTH_LIMIT = 1500;
 
 let shared = DEFAULT_MAX_DEPTH;
 

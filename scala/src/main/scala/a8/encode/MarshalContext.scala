@@ -67,13 +67,19 @@ final case class MarshalConfig(
 
 object MarshalConfig {
 
-  /** How many levels deep a message may nest when nothing is set. */
-  val defaultMaxDepth = 1000
-
-  /** The greatest maxDepth: a reader calls itself for each level of a type that holds itself, so no setting passes this
-    * one number, the same in every library.
+  /** How many levels deep a message may nest when nothing is set: the same in every library, so a message within it is
+    * read by each. 256 is under half of what overflowed a 512 KB stack in the libraries of the JVM, measured on Linux (576
+    * levels), and some twenty times the deepest message measured (13). On Apple silicon 256 levels overflow 512 KB; a
+    * thread's default there is 2 MB.
     */
-  val maxDepthLimit = 2048
+  val defaultMaxDepth = 256
+
+  /** The greatest maxDepth, which no setting passes, and is this library's own (spec/README.md, section 11): a reader calls
+    * itself for each level of a type that holds itself. On Linux the least that overflowed a thread's default stack was 1,712
+    * levels here and 1,080 in the Java library, which has the same maximum. On a stack of 512 KB it was 768 here: a program
+    * that sets more than the default gives its threads the stack for it.
+    */
+  val maxDepthLimit = 1000
 
   /** How many bytes long a schema's canonical text may be when nothing is set. */
   val defaultMaxSchemaText: Int = 64 << 10

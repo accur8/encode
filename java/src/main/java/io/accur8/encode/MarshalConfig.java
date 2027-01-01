@@ -8,14 +8,20 @@ import java.util.Optional;
  * a setting added later breaks no caller.
  */
 public final class MarshalConfig {
-  /** How many levels deep a message may nest when nothing is set. */
-  public static final int DEFAULT_MAX_DEPTH = 1000;
+  /**
+   * How many levels deep a message may nest when nothing is set: the same in every library, so a message within it is read
+   * by each. 256 is under half of what overflowed a 512 KB stack in the libraries of the JVM, measured on Linux (576
+   * levels), and some twenty times the deepest message measured (13). On Apple silicon 256 levels overflow 512 KB; a
+   * thread's default there is 2 MB.
+   */
+  public static final int DEFAULT_MAX_DEPTH = 256;
 
   /**
-   * The greatest maxDepth: a reader calls itself for each level of a type that holds itself, so no setting passes this
-   * one number, the same in every library.
+   * The greatest maxDepth, which no setting passes, and is this library's own (spec/README.md, section 11): a reader calls
+   * itself for each level of a type that holds itself. On Linux the least that overflowed a thread's default stack was 1,080
+   * levels, and on a stack of 512 KB 576: a program that sets more than the default gives its threads the stack for it.
    */
-  public static final int MAX_DEPTH_LIMIT = 2048;
+  public static final int MAX_DEPTH_LIMIT = 1000;
 
   /** How many bytes long a schema's canonical text may be when nothing is set. */
   public static final int DEFAULT_MAX_SCHEMA_TEXT = 64 << 10;
