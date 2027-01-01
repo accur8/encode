@@ -1,0 +1,13 @@
+[
+  {
+    "about": "how deep a message nests: a part read apart from the message, at a place of its own, is as deep as it is in the message",
+    "writer": {"types": [{"name": "Link", "is": {"case": "Record", "fields": [{"name": "next", "type": {"case": "Union", "members": [{"case": "Named", "name": "Link"}, "Null"]}, "default": null, "aliases": null}, {"name": "tags", "type": {"case": "List", "of": {"case": "List", "of": "Int"}}, "default": {"value": [[1]]}, "aliases": null}]}}], "root": {"case": "Named", "name": "Link"}},
+    "reader": {"types": [{"name": "Link", "is": {"case": "Record", "fields": [{"name": "added", "type": "Int", "default": {"value": 7}, "aliases": null}, {"name": "next", "type": {"case": "Union", "members": [{"case": "Named", "name": "Link"}, "Null"]}, "default": null, "aliases": null}, {"name": "tags", "type": {"case": "List", "of": {"case": "List", "of": "Int"}}, "default": {"value": [[1]]}, "aliases": null}]}}], "root": {"case": "Named", "name": "Link"}},
+    "deep": [
+      {"about": "1,000 levels", "msgpack": [{"text": "92", "times": 998}, {"text": "92c090"}, {"text": "90", "times": 998}], "reader": [{"text": "93c0", "times": 998}, {"text": "93c0c090"}, {"text": "90", "times": 998}]},
+      {"about": "one level more", "msgpack": [{"text": "92", "times": 999}, {"text": "92c090"}, {"text": "90", "times": 999}], "refused": "the message nests deeper than the limit of 1000 levels at byte 1001"},
+      {"about": "a nil for the writer's default, which is two levels: 1,000 levels with the default in its place", "msgpack": [{"text": "92", "times": 997}, {"text": "92c0c0"}, {"text": "c0", "times": 997}], "reader": [{"text": "93c0", "times": 997}, {"text": "93c0c0919101"}, {"text": "919101", "times": 997}]},
+      {"about": "a nil for the writer's default, one level more: the byte is the default's", "msgpack": [{"text": "92", "times": 998}, {"text": "92c0c0"}, {"text": "c0", "times": 998}], "refused": "the message nests deeper than the limit of 1000 levels at byte 1"}
+    ]
+  }
+]

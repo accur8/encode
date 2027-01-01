@@ -146,6 +146,12 @@ ends agree on a message's fields and their order by the schema hash.
   a reader that holds the writer's text and its own maps the writer's index to its own by name.
 - Bytes after the end of the message are an error.
 - msgpack float, ext and the reserved byte 0xc1 are not part of the form.
+- A message nests no deeper than the reader's *max depth* (section 11), 1,000 levels when nothing is set. A level is an
+  array or a map that is open, an empty one too, so a `Num`, a `Money`, a union's member and an enum's case with fields
+  are each a level, and the record of a case's fields is one more. A message as deep as the limit is read; an opening
+  one level deeper is an error that names the limit and the byte of the opening: `the message nests deeper than the
+  limit of 1000 levels at byte 1000`. What a reader reads past is counted as what it reads. A `Json` is a str, and the
+  inside of its text is not counted. A writer does not check how deep the message it writes nests.
 
 A reader of msgpack fails at the first problem, and the error says where in the message the problem is: the
 message's name, then the fields down to the value. A reader does not mend a message.
@@ -193,6 +199,10 @@ Reading:
   checkpoint language reserves the word.
 - A reader fails at the first problem, and the error says where: the message's name, then the fields down to the
   value.
+- A text nests no deeper than the reader's max depth, as a message in msgpack does (section 3), with the same words in
+  the error. A level is a `[` or a `{` that is open, so a `Map` is a level and each of its pairs one more, and an
+  enum's case with fields is one. The inside of a `Json` is not counted. A member that is read past because the record
+  does not have it is counted, whatever it is for the writer. A writer does not check.
 
 Every other choice a reader could make (a string where a number goes, a single value where a list goes, warnings,
 every problem collected) is not in this draft.
@@ -218,6 +228,8 @@ descriptor (section 8). A file is a list of groups, and a group is one type:
                  and other JSON texts a reader reads to the same value
     refused      each an input that a reader refuses, and where the error says the problem is. The input is a
                  JSON value, a text that is not JSON, or msgpack
+    deep         messages that nest as deep as the max depth lets one, or are wide, and are read; and ones that nest
+                 deeper, and the end of the error. Each is given by a rule and not written out (vectors/README.md)
 
 A library passes a value when the library reads the JSON into the value, writes the msgpack bytes given, reads
 those bytes back, and writes the JSON given. A library passes a refusal when the library refuses the input and
@@ -231,7 +243,7 @@ libraries differ, the point says how.
 1. A `Str` that is not valid UTF-8: in msgpack, and in JSON.
 2. An object with two members of one name, or two that differ only in letter case.
 3. A `Map` with one key twice.
-4. Limits: how deep a message nests, and how long a string is.
+4. A limit on how long a string is. (Settled: how deep a message nests, sections 3, 4 and 11.)
 5. The mark a model puts on a field whose `Int` values reach 2^53, so that a generated TypeScript codec holds the
    field as a bigint (section 1, an `Int` in TypeScript): the mark is not built, and its form (an annotation on the
    field, or an opaque type the generators know) is not decided.
@@ -366,7 +378,9 @@ and the field. Two schemas of one hash are not compared: the message is read as 
 | an enum's case with fields | the case with no fields | the case: the fields are passed over |
 
 A part of a message whose canonical text is the same in both schemas is copied as the bytes are. A type is not
-widened (an `Int` read as a `Num`). A record or an enum the model renames is still matched, through the field
+widened (an `Int` read as a `Num`). A transcoder holds the writer's message to the max depth (section 3), and a
+default it puts in the place of a nil is as deep as the nil was; the reader then holds the rewritten message to it, which
+may nest deeper than the writer's. A record or an enum the model renames is still matched, through the field
 that holds it; a union's member is matched by the name of the member's type, so a member whose type is renamed
 is a member taken out and another put in.
 
@@ -434,7 +448,20 @@ most *seen every* for any running program.
 | retry after | how long after a failed registration the next is tried: the first write that long or longer after the failure registers again, and the writes before it do not, so a registry that is down, or an environment with none, is not asked at every write | 1 minute |
 | timeout | how long one call to the resolver may take | 5 seconds |
 | seen every | how often the context tells the resolver the hashes the program wrote or read | 1 hour |
+| max depth | how many levels deep a message may nest (sections 3 and 4): 1 to 2,048. A value below or above is refused where it is set, so no setting passes the maximum | 1,000 |
 | unknown schema | what reading does with a writer's hash nothing resolves: refuse the message with an error that names the hash, or answer the message's bytes and the hash undecoded, for a reader that stores or forwards what it reads | refuse |
+
+*Max depth* is there because a reader calls itself for each level of a type that holds itself, and the sender chooses
+how many. A program changes it on its marshal context. A message the context reads is held to the context's own; a
+reader made with no context (a reader by itself, a codec's decode, in either form) is held to the shared context's. A
+descriptor is held to the default, whatever the setting, so a program that sets a low one still reads schemas.
+
+| | Go | Scala | Java | TypeScript |
+|---|---|---|---|---|
+| the setting | `MarshalConfig.MaxDepth`, 0 for the default | `MarshalConfig.maxDepth` | `MarshalConfig.withMaxDepth` | `MarshalConfig.maxDepth` |
+| the default | `DefaultMaxDepth` | `MarshalConfig.defaultMaxDepth` | `MarshalConfig.DEFAULT_MAX_DEPTH` | `DEFAULT_MAX_DEPTH` |
+| the maximum | `MaxDepthLimit` | `MarshalConfig.maxDepthLimit` | `MarshalConfig.MAX_DEPTH_LIMIT` | `MAX_DEPTH_LIMIT` |
+| a value refused | `NewMarshalContext` and `Configure` panic | an `IllegalArgumentException` | an `IllegalArgumentException` | a `RangeError` |
 
 **Each language:** the operations block, as the language blocks: Go takes a `context.Context`, and Scala and Java
 block their thread (a virtual thread). TypeScript cannot block, and its resolver's operations answer a `Promise`.
