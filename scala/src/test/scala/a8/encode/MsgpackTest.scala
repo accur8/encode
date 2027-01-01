@@ -75,4 +75,43 @@ class MsgpackTest extends munit.FunSuite {
     assert(!r.nil(), "a string is not nil")
     refused("nothing", "expected a string and found the end of the message at byte 0")(new Reader(Array.emptyByteArray).str())
   }
+
+  test("a value is read past however deep it nests") {
+    val levels = 1000000
+    def deep(opening: Int*): Array[Byte] = Array.tabulate(levels * opening.length)(k => opening(k % opening.length).toByte)
+    for ((name, b) <- Seq(
+        "arrays" -> (deep(0x91) ++ bytes(0xc0)),
+        "maps, each the value of one" -> (deep(0x81, 0x01) ++ bytes(0xc0)),
+        "maps, each the key of one" -> (deep(0x81) ++ new Array[Byte](levels + 1)))) {
+      val r = new Reader(b ++ bytes(0x07))
+      r.skip()
+      assertEquals(r.int(), 7L, name)
+      r.done()
+    }
+    refused("arrays cut short", "an array of 1 values at byte 1000000, and the message has 0 bytes left")(new Reader(deep(0x91)).skip())
+  }
+
+  test("each value is read past to its end, and a value cut short or of no type is refused where it is") {
+    def unhex(s: String): Array[Byte] = s.grouped(2).map(Integer.parseInt(_, 16).toByte).toArray
+    for (text <- Seq("07", "ff", "c0", "c2", "c3", "cd0102", "a178", "d90178", "c40109", "90", "80", "dc0000", "de0000",
+        "93019202c003", "82a161930102c3a16281a16301", "929182010203049105")) {
+      val r = new Reader(unhex(text) ++ bytes(0x07))
+      r.skip()
+      assertEquals(r.int(), 7L, text)
+      r.done()
+    }
+    for ((text, want) <- Seq(
+        "" -> "expected a value and found the end of the message at byte 0",
+        "ca00000000" -> "expected a value and found a float at byte 0",
+        "c1" -> "expected a value and found the msgpack byte 0xc1 at byte 0",
+        "cd01" -> "the message ends inside an integer at byte 0",
+        "c403aa" -> "the message ends inside 3 bytes at byte 2",
+        "92a178" -> "expected a value and found the end of the message at byte 3",
+        "9201a378" -> "the message ends inside a string of 3 bytes at byte 3",
+        "929101c1" -> "expected a value and found the msgpack byte 0xc1 at byte 3",
+        "919301" -> "an array of 3 values at byte 2, and the message has 1 bytes left",
+        "918201" -> "a map of 2 entries at byte 2, and the message has 1 bytes left",
+        "8191c0" -> "expected a value and found the end of the message at byte 3"))
+      refused(text, want)(new Reader(unhex(text)).skip())
+  }
 }

@@ -198,3 +198,70 @@ func TestTranscodeSameSchema(t *testing.T) {
 		t.Fatalf("%x, %v", out, err)
 	}
 }
+
+// deep is a msgpack value nested n levels: opening n times over, then nil.
+func deep(n int, opening ...byte) []byte {
+	return append(bytes.Repeat(opening, n), 0xc0)
+}
+
+// TestSkipDeep: a value is read past however deep it nests. A Skip that calls itself for every level passes the
+// limit on a goroutine's stack, which ends the process.
+func TestSkipDeep(t *testing.T) {
+	const levels = 10_000_000
+	for name, b := range map[string][]byte{
+		"arrays":                      deep(levels, 0x91),
+		"maps, each the value of one": deep(levels, 0x81, 0x01),
+		"maps, each the key of one":   append(deep(levels, 0x81), make([]byte, levels)...),
+	} {
+		r := NewReader(append(b, 0x07))
+		if err := r.Skip(); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if i, err := r.Int(); err != nil || i != 7 || r.Done() != nil {
+			t.Fatalf("%s: the value after is %d, %v", name, i, err)
+		}
+	}
+	if err := NewReader(bytes.Repeat([]byte{0x91}, levels)).Skip(); err == nil || err.Error() != "an array of 1 values at byte 10000000, and the message has 0 bytes left" {
+		t.Fatalf("arrays cut short: %v", err)
+	}
+}
+
+// TestSkip: each value is read past to its end, and a value cut short or of no type is refused where it is.
+func TestSkip(t *testing.T) {
+	for _, text := range []string{"07", "ff", "c0", "c2", "c3", "cd0102", "a178", "d90178", "c40109", "90", "80", "dc0000", "de0000",
+		"93019202c003", "82a161930102c3a16281a16301", "929182010203049105"} {
+		b, err := hex.DecodeString(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := NewReader(append(b, 0x07))
+		if err := r.Skip(); err != nil || r.i != len(b) {
+			t.Errorf("%s: read to byte %d of %d, %v", text, r.i, len(b), err)
+		}
+	}
+	for text, want := range map[string]string{
+		"":           "expected a value and found the end of the message at byte 0",
+		"ca00000000": "expected a value and found a float at byte 0",
+		"c1":         "expected a value and found the msgpack byte 0xc1 at byte 0",
+		"cd01":       "the message ends inside an integer at byte 0",
+		"c403aa":     "the message ends inside 3 bytes at byte 2",
+		"92a178":     "expected a value and found the end of the message at byte 3",
+		"9201a378":   "the message ends inside a string of 3 bytes at byte 3",
+		"929101c1":   "expected a value and found the msgpack byte 0xc1 at byte 3",
+		"919301":     "an array of 3 values at byte 2, and the message has 1 bytes left",
+		"918201":     "a map of 2 entries at byte 2, and the message has 1 bytes left",
+		"8191c0":     "expected a value and found the end of the message at byte 3",
+	} {
+		b, err := hex.DecodeString(text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := ""
+		if err := NewReader(b).Skip(); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%s:\n got  %s\n want %s", text, got, want)
+		}
+	}
+}

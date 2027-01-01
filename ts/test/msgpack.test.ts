@@ -98,3 +98,46 @@ test("the error names what the schema has, what the wire has, and where", () => 
   assert.ok(!r.nil(), "a string is not nil");
   refused("nothing", "expected a string and found the end of the message at byte 0", () => new Reader(new Uint8Array(0)).str());
 });
+
+test("a value is read past however deep it nests", () => {
+  const levels = 1_000_000;
+  const deep = (...opening: number[]): Uint8Array => Uint8Array.from({ length: levels * opening.length }, (_, k) => opening[k % opening.length]!);
+  for (const [name, b, end] of [
+    ["arrays", deep(0x91), 1],
+    ["maps, each the value of one", deep(0x81, 0x01), 1],
+    ["maps, each the key of one", deep(0x81), levels + 1],
+  ] as const) {
+    const message = new Uint8Array(b.length + end + 1);
+    message.set(b);
+    message[message.length - 1] = 7;
+    const r = new Reader(message);
+    r.skip();
+    assert.equal(r.int(), 7, name);
+    r.done();
+  }
+  refused("arrays cut short", "an array of 1 values at byte 1000000, and the message has 0 bytes left", () => new Reader(deep(0x91)).skip());
+});
+
+test("each value is read past to its end, and a value cut short or of no type is refused where it is", () => {
+  const unhex = (s: string): Uint8Array => Uint8Array.from(s.match(/../g) ?? [], (x) => parseInt(x, 16));
+  for (const text of ["07", "ff", "c0", "c2", "c3", "cd0102", "a178", "d90178", "c40109", "90", "80", "dc0000", "de0000",
+    "93019202c003", "82a161930102c3a16281a16301", "929182010203049105"]) {
+    const r = new Reader(unhex(text + "07"));
+    r.skip();
+    assert.equal(r.int(), 7, text);
+    r.done();
+  }
+  for (const [text, want] of [
+    ["", "expected a value and found the end of the message at byte 0"],
+    ["ca00000000", "expected a value and found a float at byte 0"],
+    ["c1", "expected a value and found the msgpack byte 0xc1 at byte 0"],
+    ["cd01", "the message ends inside an integer at byte 0"],
+    ["c403aa", "the message ends inside 3 bytes at byte 2"],
+    ["92a178", "expected a value and found the end of the message at byte 3"],
+    ["9201a378", "the message ends inside a string of 3 bytes at byte 3"],
+    ["929101c1", "expected a value and found the msgpack byte 0xc1 at byte 3"],
+    ["919301", "an array of 3 values at byte 2, and the message has 1 bytes left"],
+    ["918201", "a map of 2 entries at byte 2, and the message has 1 bytes left"],
+    ["8191c0", "expected a value and found the end of the message at byte 3"],
+  ] as const) refused(text, want, () => new Reader(unhex(text)).skip());
+});
