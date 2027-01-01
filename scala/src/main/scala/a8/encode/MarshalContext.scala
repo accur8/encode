@@ -195,7 +195,12 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
         if (won) {
           try own(codec)
           catch { case e: Throwable => finish(mine, Some(e.getMessage)); throw e }
-          val run: Runnable = () => finish(mine, MarshalContext.within(c.timeout)(resolver.register(Seq(codec.descriptorBytes))).left.toOption)
+          val run: Runnable = () => {
+            // finished however the call ends: a registration left open would hold every later write that waits
+            var failure = Option("the registration was interrupted")
+            try failure = MarshalContext.within(c.timeout)(resolver.register(Seq(codec.descriptorBytes))).left.toOption
+            finally finish(mine, failure)
+          }
           if (c.waitForRegister) run.run() else Thread.ofVirtual().start(run)
           mine
         } else registered.get(codec.schema)
