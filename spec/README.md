@@ -88,7 +88,7 @@ opaque type wraps:
   name are in the text.
 - There is no white space in a text.
 - A `name` is a letter of `a` to `z` or `_`, then letters, digits and `_`: a name of the checkpoint language, in lower
-  case. A union's member may hold `.`, `$` and `-` too. A library refuses a descriptor with any other (section 8). So a text is read in one way only, and two types that
+  case. A union's member's name may hold `.`, `$` and `-` too. A library refuses a descriptor with any other (section 8). So a text is read in one way only, and two types that
   are not the same on the wire do not have one text.
 
 Examples:
