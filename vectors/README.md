@@ -5,7 +5,8 @@ by the type's descriptor, with values of the type in both forms and inputs a rea
 
     scalars.json   every scalar type; a Num past 64 bits and with a scale below zero; a Date, a Time and a Money,
                    their ranges and the texts a reader takes; the range of a Timestamp
-    shapes.json    a record with defaults, a list and a Map; enums; a record that holds itself; unions
+    shapes.json    a record with defaults, a list and a Map; enums; a record that holds itself; unions;
+                   the names a library refuses
     depth.json     how deep a message nests, in each kind of container, at the max depth and past it; and wide messages;
                    counts that the bytes left do not back together
     aliases.json   a field read in JSON under its aliases; the descriptors a library refuses for an alias

@@ -10,16 +10,6 @@
     "refused": "R: the canonical text is longer than the limit of 65536 bytes"
   },
   {
-    "about": "the limit is of bytes and not of characters: 32,762 characters of two bytes",
-    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "é", "times": 32762}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
-    "hash": "ec1de768470ae7b5e8ee331f261d6a2d2d0cc1790d4c57e636f7796b12008aad"
-  },
-  {
-    "about": "one character of two bytes more",
-    "descriptor": [{"text": "{\"types\":[{\"name\":\"R\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\""}, {"text": "é", "times": 32763}, {"text": "\",\"type\":\"Int\"}]}}],\"root\":{\"case\":\"Named\",\"name\":\"R\"}}"}],
-    "refused": "R: the canonical text is longer than the limit of 65536 bytes"
-  },
-  {
     "about": "11 types, each of two fields of the one before: a text of 26,611 bytes",
     "descriptor": [{"text": "{\"types\":[{\"name\":\"T0\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":\"Int\"}]}}"}, {"text": ",{\"name\":\"T{i+1}\",\"is\":{\"case\":\"Record\",\"fields\":[{\"name\":\"a\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}},{\"name\":\"b\",\"type\":{\"case\":\"Named\",\"name\":\"T{i}\"}}]}}", "times": 10}, {"text": "],\"root\":{\"case\":\"Named\",\"name\":\"T10\"}}"}],
     "hash": "98d6bc326ca9cb8e7f66482fc8f8ccd577e721c992c93ca7176547f81376e479"
@@ -91,7 +81,7 @@
   },
   {
     "about": "a type's name of 256 bytes",
-    "descriptor": [{"text": "{\"types\":[{\"name\":\""}, {"text": "é", "times": 128}, {"text": "\",\"is\":{\"case\":\"Record\",\"fields\":[]}}],\"root\":{\"case\":\"Named\",\"name\":\""}, {"text": "é", "times": 128}, {"text": "\"}}"}],
+    "descriptor": [{"text": "{\"types\":[{\"name\":\""}, {"text": "x", "times": 256}, {"text": "\",\"is\":{\"case\":\"Record\",\"fields\":[]}}],\"root\":{\"case\":\"Named\",\"name\":\""}, {"text": "x", "times": 256}, {"text": "\"}}"}],
     "hash": "d29e0e5c29a23a793a257a4a4cd310c89940266e9e8bc79e49eecc3b0479b9ba"
   },
   {

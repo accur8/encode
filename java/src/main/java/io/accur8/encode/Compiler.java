@@ -35,12 +35,34 @@ final class Compiler {
     this.maxText = maxText;
   }
 
+  private static final String NAME_RULE = "a name is a letter or _, then letters, digits and _";
+  private static final String TYPE_NAME_RULE = "a type's name is a letter or _, then letters, digits and _ . $ -";
+  // What a type's name may hold besides: checkpoint names a record of a program module.Record where two modules have the
+  // record, and record$9 where the model gives it no name.
+  private static final String TYPE_NAME_MARKS = ".$-";
+
+  /**
+   * Whether a field or a case may have the name, or a type with TYPE_NAME_MARKS: what the checkpoint language takes for
+   * one. The canonical text
+   * writes a name as it is, so one that held the text's own punctuation would give two schemas one text, and one hash
+   * (spec/README.md, section 2).
+   */
+  private static boolean isName(String s, String marks) {
+    for (int i = 0; i < s.length(); i++) {
+      char c = s.charAt(i);
+      if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_' || i > 0 && (c >= '0' && c <= '9' || marks.indexOf(c) >= 0))) return false;
+    }
+    return !s.isEmpty();
+  }
+
   Node root() {
     for (var t : d.types()) {
       if (t.name().isEmpty()) throw new EncodeException("the descriptor declares a type with no name");
       int bytes = TextWriter.utf8Length(t.name());
       if (bytes > Schema.MAX_TYPE_NAME)
         throw new EncodeException("the descriptor declares a type with a name of " + bytes + " bytes, and the limit is " + Schema.MAX_TYPE_NAME);
+      if (!isName(t.name(), TYPE_NAME_MARKS))
+        throw new EncodeException("the descriptor declares a type named \"" + t.name() + "\", which is not a name: " + TYPE_NAME_RULE);
       var other = declared.get(lower(t.name()));
       if (other != null) throw new EncodeException("the descriptor declares " + other.name() + " and " + t.name() + ", which are one name");
       if (Type.words().stream().anyMatch(t.name()::equalsIgnoreCase))
@@ -203,6 +225,7 @@ final class Compiler {
     for (var k : cases) {
       if (k.name().isEmpty() || !seen.add(lower(k.name())))
         throw new EncodeException(n.name + ": the case \"" + k.name() + "\" is declared twice, or has no name");
+      if (!isName(k.name(), "")) throw new EncodeException(n.name + ": the case \"" + k.name() + "\" is not a name: " + NAME_RULE);
       Node record = null;
       if (k.fields().isPresent()) {
         var fields = k.fields().get();
@@ -226,6 +249,7 @@ final class Compiler {
       String lower = lower(f.name());
       if (f.name().isEmpty() || byLower.containsKey(lower))
         throw new EncodeException(n.name + ": the field \"" + f.name() + "\" is declared twice, or has no name");
+      if (!isName(f.name(), "")) throw new EncodeException(n.name + ": the field \"" + f.name() + "\" is not a name: " + NAME_RULE);
       if (lower.equals("case")) throw new EncodeException(n.name + ": case is not a field's name");
       String path = n.name + "." + f.name();
       Node type;
