@@ -23,6 +23,9 @@ import java.time.{Duration, Instant, LocalDate, LocalTime}
   */
 final class Writer(val buf: Buf = new Buf) {
 
+  /** What the writer's defaults may still add to the message a transcoder writes; null for any other Writer. */
+  private[encode] var room: DefaultsRoom = null
+
   def toByteArray: Array[Byte] = buf.toByteArray
 
   def nil(): Unit = buf.put(0xc0)

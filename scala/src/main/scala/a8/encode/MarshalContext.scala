@@ -1,7 +1,7 @@
 package a8.encode
 
 import java.util.concurrent.{ConcurrentHashMap, CountDownLatch}
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.{AtomicLong, AtomicReference}
 
 /** Where a program's schemas are kept by schema hash beyond the program: a schema registry (spec/README.md,
   * section 11). An app gives one to the MarshalContext; what is behind it (a table, an endpoint, a file) is the
@@ -45,7 +45,10 @@ enum UnknownSchema {
   * tells the resolver the hashes the program wrote or read since it last did (Resolver.seen); the first at once.
   * maxDepth: how many levels deep a message may nest (spec/README.md, sections 3 and 4), one that nests deeper being
   * refused; an IllegalArgumentException for one below 1 or past MarshalConfig.maxDepthLimit. A reader made with no
-  * context (new Reader, Codec.decode) takes the setting of MarshalContext.shared.
+  * context (new Reader, Codec.decode) takes the setting of MarshalContext.shared. maxSchemaText: how many bytes long a
+  * schema's canonical text may be (section 8): a descriptor whose text is longer is refused, and so is one whose
+  * defaults are (section 11); an IllegalArgumentException for one below 1 or past MarshalConfig.maxSchemaTextLimit. A
+  * schema compiled with no context (Schema.compile) takes the setting of MarshalContext.shared.
   */
 final case class MarshalConfig(
     resolver: Option[Resolver] = None,
@@ -54,9 +57,12 @@ final case class MarshalConfig(
     timeout: java.time.Duration = java.time.Duration.ofSeconds(5),
     unknown: UnknownSchema = UnknownSchema.Refuse,
     seenEvery: java.time.Duration = java.time.Duration.ofHours(1),
-    maxDepth: Int = MarshalConfig.defaultMaxDepth) {
+    maxDepth: Int = MarshalConfig.defaultMaxDepth,
+    maxSchemaText: Int = MarshalConfig.defaultMaxSchemaText) {
   if (maxDepth < 1 || maxDepth > MarshalConfig.maxDepthLimit)
     throw new IllegalArgumentException(s"encode: the maxDepth $maxDepth is refused: a maxDepth is from 1 to ${MarshalConfig.maxDepthLimit}")
+  if (maxSchemaText < 1 || maxSchemaText > MarshalConfig.maxSchemaTextLimit)
+    throw new IllegalArgumentException(s"encode: the maxSchemaText $maxSchemaText is refused: a maxSchemaText is from 1 to ${MarshalConfig.maxSchemaTextLimit}")
 }
 
 object MarshalConfig {
@@ -68,6 +74,14 @@ object MarshalConfig {
     * one number, the same in every library.
     */
   val maxDepthLimit = 2048
+
+  /** How many bytes long a schema's canonical text may be when nothing is set. */
+  val defaultMaxSchemaText: Int = 64 << 10
+
+  /** The greatest maxSchemaText: a descriptor of a few kilobytes can describe a text of any length, and the text is made
+    * whole to be hashed, so no setting passes this one number, the same in every library.
+    */
+  val maxSchemaTextLimit: Int = 1 << 20
 }
 
 /** A message read by MarshalContext.decodeFrom: the message, or with UnknownSchema.Pass the bytes undecoded. */
@@ -98,10 +112,12 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   @volatile private var config: MarshalConfig = initial
   // the program's own and those the resolver answered, for the life of the process
   private val schemas = new ConcurrentHashMap[String, Schema]()
-  // from descriptors callers sent, at most MarshalContext.maxSentSchemas
+  // from descriptors callers sent, at most MarshalContext.maxSentSchemas and maxSentBytes
   private val sent = new ConcurrentHashMap[String, Schema]()
+  private val sentBytes = new AtomicLong
   private val registered = new ConcurrentHashMap[String, MarshalContext.Registration]()
   private val transcoders = new ConcurrentHashMap[(String, String), Transcoder]()
+  private val transcoderBytes = new AtomicLong
   // hashes written or read since the last report to the resolver; guarded by seenLock
   private val seenLock = new Object
   private var seenHashes = Set.empty[String]
@@ -145,13 +161,16 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
   /** How many levels deep a message this context reads may nest. */
   private[encode] def maxDepth: Int = config.maxDepth
 
+  /** How many bytes long the canonical text of a schema this context compiles may be. */
+  private[encode] def maxSchemaText: Int = config.maxSchemaText
+
   /** The schema of a codec the program holds, compiled from the codec's descriptor once. */
   def own[T](codec: Codec[T]): Schema = {
     val s = schemas.get(codec.schema)
     if (s != null) s
     else {
       val compiled =
-        try codec.compileDescriptor()
+        try codec.compileDescriptor(maxSchemaText)
         catch { case e: EncodeException if codec.descriptor.nonEmpty => throw e.at(codec.name) }
       schemas.put(codec.schema, compiled)
       compiled
@@ -171,8 +190,8 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     val held = Option(schemas.get(hash)).orElse(Option(sent.get(hash)))
     if (held.isDefined) (held, None)
     else if (sentDescriptor.nonEmpty) {
-      val s = Schema.compileDescriptorJson(sentDescriptor, hash)
-      if (sent.size < MarshalContext.maxSentSchemas) sent.put(hash, s)
+      val s = Schema.compileDescriptorJson(sentDescriptor, hash, maxSchemaText)
+      MarshalContext.keep(sent, sentBytes, hash, s, s.size)
       (Some(s), None)
     } else {
       val c = config
@@ -186,7 +205,7 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
                 case None => (None, None)
                 case Some(text) =>
                   try {
-                    val s = Schema.compileDescriptorJson(text, hash)
+                    val s = Schema.compileDescriptorJson(text, hash, maxSchemaText)
                     schemas.put(hash, s)
                     (Some(s), None)
                   } catch { case e: EncodeException => (None, Some(s"the schema registry's answer: ${e.getMessage}")) }
@@ -247,8 +266,8 @@ final class MarshalContext(initial: MarshalConfig = MarshalConfig()) {
     val held = transcoders.get(key)
     if (held != null) held
     else {
-      val t = Transcoder(writer, reader)
-      if (transcoders.size < MarshalContext.maxSentSchemas) transcoders.put(key, t)
+      val t = Transcoder(writer, reader, maxSchemaText)
+      MarshalContext.keep(transcoders, transcoderBytes, key, t, t.size)
       t
     }
   }
@@ -287,6 +306,19 @@ object MarshalContext {
     * input. Past it a sent descriptor is compiled for the call and not kept.
     */
   val maxSentSchemas = 4096
+
+  /** Bounds them by their size too (Schema.size), and the transcoders by theirs: 4,096 of the largest would be gigabytes. */
+  private[encode] val maxSentBytes: Long = 8 << 20
+
+  /** Keeps a value in a cache of maxSentSchemas and maxSentBytes, when there is room for it. */
+  private def keep[K, V](cache: ConcurrentHashMap[K, V], bytes: AtomicLong, key: K, value: V, size: Long): Unit =
+    if (cache.size < maxSentSchemas) {
+      // counted before the value is kept, so threads that keep at once do not pass the bound together
+      if (bytes.addAndGet(size) > maxSentBytes || cache.putIfAbsent(key, value) != null) bytes.addAndGet(-size)
+    }
+
+  /** How many schemas and transcoders a context keeps for callers. */
+  private[encode] def kept(m: MarshalContext): (Int, Int) = (m.sent.size, m.transcoders.size)
 
   /** The process's MarshalContext, shared by everything in the process that reads or writes messages. */
   val shared: MarshalContext = new MarshalContext()

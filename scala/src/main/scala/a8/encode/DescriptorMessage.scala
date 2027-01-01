@@ -33,13 +33,14 @@ object DescriptorMessage {
   }
 
   /** The Schema of the type Descriptor. */
-  lazy val schema: Schema = Schema.compile(ofDescriptor)
+  // Under the default and not the shared context's setting: a program that sets a low one still reads descriptors.
+  lazy val schema: Schema = Schema.compile(ofDescriptor, MarshalConfig.defaultMaxSchemaText, 0)
 
   /** A Descriptor from the JSON form. */
-  def readJson(text: Array[Byte]): Descriptor = descriptorOf(schema.decodeJson(text, false, MarshalConfig.defaultMaxDepth))
+  def readJson(text: Array[Byte]): Descriptor = descriptorOf(schema.decodeJson(text, false, Schema.maxDescriptorDepth))
 
   /** A Descriptor from the msgpack form. */
-  def read(b: Array[Byte]): Descriptor = descriptorOf(schema.decode(b, MarshalConfig.defaultMaxDepth))
+  def read(b: Array[Byte]): Descriptor = descriptorOf(schema.decode(b, Schema.maxDescriptorDepth))
 
   /** The Descriptor in the JSON form. */
   def json(d: Descriptor): Array[Byte] = schema.encodeJson(valueOf(d))

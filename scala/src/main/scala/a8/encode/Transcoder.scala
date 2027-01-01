@@ -20,8 +20,10 @@ import scala.collection.mutable
   * What the plan refuses: a field the reader needs with no default and not nullable, a field whose type changed,
   * and a field that was nullable for the writer and is not for the reader. What transcode refuses, at the message:
   * a case or a member the writer has and the reader does not, when the message holds one.
+  *
+  * size: what the transcoder holds, in proportion: the sizes of the two schemas and of the plan.
   */
-final class Transcoder private (root: Transcoder.Plan) {
+final class Transcoder private (root: Transcoder.Plan, private[encode] val size: Long) {
 
   /** One message of the writer's schema in the reader's. A message of two schemas with one hash is answered as it
     * is.
@@ -33,6 +35,8 @@ final class Transcoder private (root: Transcoder.Plan) {
     else {
       val r = new Reader(msg, limit)
       val w = new Writer(new Buf(msg.length))
+      w.room = new DefaultsRoom(Transcoder.defaultsBytes + Transcoder.defaultsPerByte * msg.length,
+        limit => s"the writer's defaults are longer than the limit of $limit bytes in this message")
       root.run(r, w)
       r.done()
       w.toByteArray
@@ -42,11 +46,31 @@ final class Transcoder private (root: Transcoder.Plan) {
 object Transcoder {
 
   /** The plan that rewrites messages of the writer's schema into the reader's; an EncodeException for a pair it
-    * cannot rewrite.
+    * cannot rewrite. What the two schemas may take to compare goes by the maxSchemaText of MarshalContext.shared.
     */
-  def apply(writer: Schema, reader: Schema): Transcoder =
-    if (writer.hashHex == reader.hashHex) new Transcoder(null)
-    else new Transcoder(new Planner().plan(writer.root, reader.root))
+  def apply(writer: Schema, reader: Schema): Transcoder = apply(writer, reader, MarshalContext.shared.maxSchemaText)
+
+  private[encode] def apply(writer: Schema, reader: Schema, maxText: Int): Transcoder =
+    if (writer.hashHex == reader.hashHex) new Transcoder(null, writer.size + reader.size)
+    else {
+      val planner = new Planner(planSteps * maxText)
+      val root = planner.plan(writer.root, reader.root)
+      new Transcoder(root, writer.size + reader.size + planner.parts * partSteps)
+    }
+
+  /** How many steps two schemas may take to compare, for each byte their text may be long. A step is a type met or a byte
+    * of a name compared, and a part of the plan is partSteps of them. Each pair of types is compared apart from the
+    * others, and two schemas that hold themselves can have as many pairs as the one's types times the other's.
+    */
+  private val planSteps = 64
+  private val partSteps = 32L
+
+  /** The writer's defaults that transcode puts in the place of nils may come to defaultsBytes bytes in a message, and
+    * defaultsPerByte more for each byte of the message: a nil is one byte, and a default as long as the schema's text
+    * may be.
+    */
+  private val defaultsBytes = 1L << 20
+  private val defaultsPerByte = 16L
 
   private inline val PCopy = 0 // the two types are one on the wire: the value is copied as bytes
   private inline val PNullable = 1
@@ -133,7 +157,10 @@ object Transcoder {
             // A nil for a field with a default is the writer's default (spec/README.md, section 3), which may not
             // be the reader's: the writer's default, in the writer's form, is rewritten in its place.
             val d = new Writer
-            at(reader.name + "." + f.readerField.name)(Values.write(f.writerField.tpe, d, f.writerField.default))
+            at(reader.name + "." + f.readerField.name) {
+              Values.write(f.writerField.tpe, d, f.writerField.default)
+              w.room.take(d.buf.length)
+            }
             field = r.inner(d.toByteArray, 0, depth)
           }
           at(reader.name + "." + f.readerField.name)(f.plan.run(field, w))
@@ -174,20 +201,93 @@ object Transcoder {
     }
   }
 
-  private final class Planner {
+  /** limit: the steps the plan may take. */
+  private final class Planner(limit: Int) {
     private val plans = mutable.HashMap.empty[(Node, Node), Plan]
-    private val texts = new java.util.IdentityHashMap[Node, String]()
+    private var room = limit.toLong // the steps left
+    /** The plans, and the fields, the cases and the members in them. */
+    var parts = 0L
+    private var open = 0 // the plans being made, each inside the one before
+    // the records and enums open in the two types being compared, outermost first, and how many types are open there,
+    // those with no name too
+    private val openWriter = mutable.ArrayBuffer.empty[Node]
+    private val openReader = mutable.ArrayBuffer.empty[Node]
+    private var comparing = 0
 
-    /** A type's canonical text, standing alone: two types with one text are one on the wire. */
-    private def text(n: Node): String = {
-      var t = texts.get(n)
-      if (t == null) {
-        val b = new java.lang.StringBuilder
-        Schema.writeText(b, n, Nil)
-        t = b.toString
-        texts.put(n, t)
+    /** Whether two types have one canonical text, each standing alone: then they are one on the wire. Neither text is
+      * made, and the first difference ends the comparing, as no room for a step does.
+      */
+    private def same(w: Node, r: Node): Boolean = {
+      room -= 1
+      if (room < 0 || w.kind != r.kind) false
+      else {
+        if (comparing == Schema.maxOpenTypes) throw Schema.tooManyOpen()
+        comparing += 1
+        val is = sameKind(w, r)
+        comparing -= 1
+        is
       }
-      t
+    }
+
+    private def sameKind(w: Node, r: Node): Boolean = w.kind match {
+      case Node.Prim => w.prim == r.prim
+      case Node.List | Node.Nullable => same(w.elem, r.elem)
+      case Node.Map => same(w.key, r.key) && same(w.elem, r.elem)
+      case Node.Union =>
+        var is = w.nullable == r.nullable && w.members.length == r.members.length
+        var i = 0
+        while (is && i < w.members.length) {
+          is = sameName(lower(w.memberNames(i)), lower(r.memberNames(i))) && same(w.members(i), r.members(i))
+          i += 1
+        }
+        is
+      case _ =>
+        val out = Schema.outward(openWriter, w)
+        val other = Schema.outward(openReader, r)
+        if (out >= 0 || other >= 0) out == other
+        else {
+          openWriter += w
+          openReader += r
+          val is = if (w.kind == Node.Record) sameFields(w, r) else sameCases(w, r)
+          openWriter.dropRightInPlace(1)
+          openReader.dropRightInPlace(1)
+          is
+        }
+    }
+
+    private def lower(s: String): String = s.toLowerCase(java.util.Locale.ROOT)
+
+    private def sameName(w: String, r: String): Boolean = { room -= Schema.utf8Length(w); w == r }
+
+    private def sameFields(w: Node, r: Node): Boolean = {
+      var is = w.wire.length == r.wire.length
+      var i = 0
+      while (is && i < w.wire.length) {
+        val wf = w.fields(w.wire(i))
+        val rf = r.fields(r.wire(i))
+        is = wf.hasDefault == rf.hasDefault && sameName(wf.lower, rf.lower) && same(wf.tpe, rf.tpe)
+        i += 1
+      }
+      is
+    }
+
+    private def sameCases(w: Node, r: Node): Boolean = {
+      var is = w.caseNames.length == r.caseNames.length
+      var i = 0
+      while (is && i < w.caseNames.length) {
+        val wk = w.caseRecords(i)
+        val rk = r.caseRecords(i)
+        is = (wk == null) == (rk == null) && sameName(lower(w.caseNames(i)), lower(r.caseNames(i))) && (wk == null || sameFields(wk, rk))
+        i += 1
+      }
+      is
+    }
+
+    /** Counts a plan of so many parts, and refuses one there is no room for. */
+    private def takes(n: Int): Unit = {
+      parts += n
+      room -= n * partSteps
+      if (room < 0) throw new EncodeException(s"the two schemas take more than the limit of $limit steps to compare")
     }
 
     def plan(w: Node, r: Node): Plan = {
@@ -195,12 +295,17 @@ object Transcoder {
       plans.get(key) match {
         case Some(p) => p
         case None =>
+          val is = same(w, r)
+          takes(1 + w.byLower.size + r.byLower.size + w.caseNames.length + r.caseNames.length + w.members.length + r.members.length)
+          // A plan is in the map before its parts are made, so a type that holds itself finds its own plan. A pair that
+          // is refused ends the Planner, so a plan half made is never used.
           val p = new Plan(w, r)
           plans(key) = p
-          if (text(w) != text(r)) {
-            // A plan is in the map before its parts are made, so a type that holds itself finds its own plan.
-            try fill(p, w, r)
-            catch { case e: EncodeException => plans.remove(key); throw e }
+          if (!is) {
+            if (open == Schema.maxOpenTypes) throw Schema.tooManyOpen()
+            open += 1
+            fill(p, w, r)
+            open -= 1
           }
           p
       }
@@ -248,13 +353,16 @@ object Transcoder {
       // For each of the writer's positions, the reader's field that matched the field there.
       val claimed = mutable.Map.empty[Int, NodeField]
       p.writerFields = w.fields.length
-      p.fields = r.wire.map { i =>
-        val rf = r.fields(i)
+      p.fields = new Array[FieldPlan](r.wire.length)
+      // Loops here, in fillEnum and in fillUnion: plan calls itself for each type open.
+      var k = 0
+      while (k < r.wire.length) {
+        val rf = r.fields(r.wire(k))
         // The writer's fields that share a name with rf (spec/README.md, section 12).
         val matches = (rf.lower +: rf.aliases).flatMap(position.get).distinct.sorted
         if (matches.length > 1)
           throw new EncodeException(s"${r.name}: the reader's ${rf.name} matches two of the writer's fields, ${w.fields(w.wire(matches(0))).name} and ${w.fields(w.wire(matches(1))).name}")
-        matches.headOption match {
+        p.fields(k) = matches.headOption match {
           case None =>
             if (rf.hasDefault || nullable(rf.tpe)) new FieldPlan(-1, null, null, rf)
             else throw new EncodeException(s"${r.name}: the reader needs ${rf.name}, the writer's schema has no ${rf.name}, and ${rf.name} has no default")
@@ -265,6 +373,7 @@ object Transcoder {
             claimed(from) = rf
             new FieldPlan(from, at(r.name + "." + rf.name)(plan(wf.tpe, rf.tpe)), wf, rf)
         }
+        k += 1
       }
     }
 
@@ -272,7 +381,10 @@ object Transcoder {
       val byName = r.caseNames.indices.map(i => r.caseNames(i).toLowerCase(java.util.Locale.ROOT) -> i).toMap
       p.to = new Array[Int](w.caseNames.length)
       p.cases = new Array[Plan](w.caseNames.length)
-      for (i <- w.caseNames.indices) {
+      // A case's fields are not a type of their own: the plan of them is not counted as open beside the enum's.
+      open -= 1
+      var i = 0
+      while (i < w.caseNames.length) {
         byName.get(w.caseNames(i).toLowerCase(java.util.Locale.ROOT)) match {
           case None => p.to(i) = -1
           case Some(j) =>
@@ -284,7 +396,9 @@ object Transcoder {
               p.cases(i) = plan(if (wk != null) wk else new Node(Node.Record, w.name + "." + w.caseNames(i)), rk)
             }
         }
+        i += 1
       }
+      open += 1
     }
 
     private def fillUnion(p: Plan, w: Node, r: Node): Unit = {
@@ -293,13 +407,15 @@ object Transcoder {
       val byName = r.memberNames.indices.map(i => r.memberNames(i).toLowerCase(java.util.Locale.ROOT) -> i).toMap
       p.to = new Array[Int](w.members.length)
       p.members = new Array[Plan](w.members.length)
-      for (i <- w.memberNames.indices) {
+      var i = 0
+      while (i < w.memberNames.length) {
         byName.get(w.memberNames(i).toLowerCase(java.util.Locale.ROOT)) match {
           case None => p.to(i) = -1
           case Some(j) =>
             p.members(i) = at(r.name + "." + r.memberNames(j))(plan(w.members(i), r.members(j)))
             p.to(i) = j
         }
+        i += 1
       }
     }
   }

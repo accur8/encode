@@ -131,9 +131,17 @@ final class JsonReader private[encode] (b: Array[Byte], val passUnknown: Boolean
   /** A reader held to the shared context's maxDepth. */
   def this(b: Array[Byte], passUnknown: Boolean = false) = this(b, passUnknown, MarshalContext.shared.maxDepth)
 
+  /** What the defaults of a schema may still come to, while the reader reads one of them (Schema.Compiler); null for the
+    * reader of a message.
+    */
+  private[encode] var room: DefaultsRoom = null
+
   private var i = 0
   // how many arrays and objects are open, of which there may be limit (MarshalConfig.maxDepth)
   private var depth = 0
+  /** How many arrays and objects are open. */
+  private[encode] def openContainers: Int = depth
+
   // the last name nextKey read: the bytes between the name's quotes, and whether a backslash is among them
   private var keyFrom = 0
   private var keyTo = 0

@@ -101,14 +101,45 @@ private[encode] final class NodeField(val name: String, val lower: String, val t
   var aliases: Vector[String] = Vector.empty
   var hasDefault: Boolean = false
   var default: Any = null
+  /** What the default takes of the room for the schema's defaults. */
+  var defaultSize: Long = 0
+  /** How many levels deep the default nests, each record in it filled. */
+  var defaultDepth: Int = 0
+}
+
+/** What defaults may come to, all told, and what is left of that. */
+private[encode] final class DefaultsRoom(val limit: Long, refusal: Long => String) {
+  private var left = limit
+  /** How deep the default being read nests, each record in it filled. */
+  var deepest = 0
+
+  def used: Long = limit - left
+  def passed: Boolean = left < 0
+  def error: EncodeException = new EncodeException(refusal(limit))
+
+  def take(size: Long): Unit = {
+    left -= size
+    if (left < 0) throw error
+  }
+
+  /** take, of what nests to the level given in the default being read. */
+  def take(size: Long, level: Int): Unit = {
+    take(size)
+    deepest = math.max(deepest, level)
+    if (tooDeep) throw tooDeepError
+  }
+
+  def tooDeep: Boolean = deepest > Schema.maxDescriptorDepth
+  def tooDeepError: EncodeException = new EncodeException(s"the default nests deeper than the limit of ${Schema.maxDescriptorDepth} levels, each record in it filled")
 }
 
 /** Schema reads and writes the values of one type with no generated code: the type's Descriptor, compiled.
   *
   * canonicalText: the type's canonical text (spec/README.md, section 2). hash: the type's schema hash, the
-  * SHA-256 of the canonical text.
+  * SHA-256 of the canonical text. size: the bytes the schema is made from, its canonical text and its descriptor in
+  * JSON; what it takes to hold is in proportion.
   */
-final class Schema private[encode] (private[encode] val root: Node, val canonicalText: String) {
+final class Schema private[encode] (private[encode] val root: Node, val canonicalText: String, private[encode] val size: Long) {
 
   val hash: Array[Byte] = MessageDigest.getInstance("SHA-256").digest(canonicalText.getBytes(StandardCharsets.UTF_8))
 
@@ -155,89 +186,182 @@ final class Schema private[encode] (private[encode] val root: Node, val canonica
 
 object Schema {
 
-  /** Checks a Descriptor and makes the Schema of the Descriptor's root. */
-  def compile(d: Descriptor): Schema = new Compiler(d).schema()
+  /** How many types may be open at once, a type being open while the types inside it are compiled or written: the
+    * compiler, the writer of the text and a transcoder's planner call themselves for each. The same in every library
+    * (spec/README.md, section 8).
+    */
+  private[encode] val maxOpenTypes = 64
+
+  /** How many bytes long a declared type's name may be: the name is in the name of each list, Map and T? of the type, and
+    * of each of an enum's cases.
+    */
+  private[encode] val maxTypeName = 256
+
+  /** How many levels deep a descriptor may nest as a message, in either form, and a default with each record in it filled,
+    * whatever the context's maxDepth: a caller of a server sends a descriptor, and it is read on a thread's stack. Only
+    * a type written inside another nests a descriptor, as a list of lists does, and not one that is named: a descriptor
+    * with every type named is some 15 levels.
+    */
+  private[encode] val maxDescriptorDepth = 100
+
+  private[encode] def tooManyOpen(): EncodeException = new EncodeException(s"the types nest deeper than the limit of $maxOpenTypes")
+
+  /** How many bytes s is in UTF-8. */
+  private[encode] def utf8Length(s: String): Int = {
+    var n = 0
+    var i = 0
+    while (i < s.length) {
+      val c = s.charAt(i)
+      // a character past 16 bits is two chars here and four bytes
+      n += (if (c < 0x80) 1 else if (c < 0x800 || Character.isSurrogate(c)) 2 else 3)
+      i += 1
+    }
+    n
+  }
+
+  /** Checks a Descriptor and makes the Schema of the Descriptor's root. The schema is held to the maxSchemaText of
+    * MarshalContext.shared.
+    */
+  def compile(d: Descriptor): Schema = compile(d, MarshalContext.shared.maxSchemaText, 0)
+
+  /** descriptorBytes: the length of the descriptor in JSON, 0 when it was not read from there. */
+  private[encode] def compile(d: Descriptor, maxText: Int, descriptorBytes: Int): Schema = new Compiler(d, maxText).schema(descriptorBytes)
 
   /** Reads a descriptor in the JSON form and compiles it, and refuses one whose schema hash is not `hash` (64 hex
     * digits): a descriptor is trusted for the hash it says it has only when it has that hash. As the Go library's
     * CompileDescriptorJSON.
     */
-  def compileDescriptorJson(text: Array[Byte], hash: String): Schema = {
+  def compileDescriptorJson(text: Array[Byte], hash: String): Schema =
+    compileDescriptorJson(text, hash, MarshalContext.shared.maxSchemaText)
+
+  private[encode] def compileDescriptorJson(text: Array[Byte], hash: String, maxText: Int): Schema = {
     val s =
-      try compile(DescriptorMessage.readJson(text))
+      try compile(DescriptorMessage.readJson(text), maxText, text.length)
       catch { case e: EncodeException => throw e.at("the descriptor") }
     if (s.hashHex != hash) throw new EncodeException(s"the descriptor has the schema hash ${s.hashHex}, not $hash")
     s
   }
 
-  /** Writes a node's canonical text. open: the records and enums being written, innermost first. */
-  private[encode] def writeText(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit = n.kind match {
-    case Node.Prim => b.append(n.name.toLowerCase(java.util.Locale.ROOT))
-    case Node.List =>
-      b.append('[')
-      writeText(b, n.elem, open)
-      b.append(']')
-    case Node.Map =>
-      b.append("map[")
-      writeText(b, n.key, open)
-      b.append(',')
-      writeText(b, n.elem, open)
-      b.append(']')
-    case Node.Nullable =>
-      writeText(b, n.elem, open)
-      b.append("|null")
-    case Node.Union =>
-      for (i <- n.members.indices) {
-        if (i > 0) b.append('|')
-        val m = n.members(i)
-        // A type over Str is a member by the type's own name.
-        if (m.kind != Node.Prim || !n.memberNames(i).equalsIgnoreCase(Type.word(m.prim))) b.append(n.memberNames(i).toLowerCase(java.util.Locale.ROOT)).append('=')
-        writeText(b, m, open)
-      }
-      if (n.nullable) b.append("|null")
-    case _ =>
-      val at = open.indexWhere(_ eq n)
-      if (at >= 0) b.append('^').append(at)
-      else if (n.kind == Node.Record) {
-        b.append("record{")
-        writeFields(b, n, n :: open)
-        b.append('}')
-      } else {
-        b.append("enum{")
-        for (i <- n.caseNames.indices) {
-          if (i > 0) b.append(',')
-          b.append(n.caseNames(i).toLowerCase(java.util.Locale.ROOT))
-          if (n.caseRecords(i) != null) {
-            b.append('(')
-            // A case's fields are not a record of their own in the text: ^n counts the enum.
-            writeFields(b, n.caseRecords(i), n :: open)
-            b.append(')')
-          }
-        }
-        b.append('}')
-      }
-  }
+  /** Writes the canonical text of a type. A type is written out at each place it is used, so the text can double with each
+    * type of a descriptor: nothing is written past the limit, and the first byte that would be ends the writing.
+    */
+  private[encode] final class TextWriter(limit: Int) {
+    private val b = new java.lang.StringBuilder
+    private var bytes = 0
+    // the records and enums being written, outermost first, and how many types are open, those with no name too
+    private val named = mutable.ArrayBuffer.empty[Node]
+    private var open = 0
 
-  private def writeFields(b: java.lang.StringBuilder, n: Node, open: List[Node]): Unit =
-    for (at <- n.wire.indices) {
-      val f = n.fields(n.wire(at))
-      if (at > 0) b.append(',')
-      b.append(f.lower)
-      if (f.hasDefault) b.append('?')
-      b.append(':')
-      writeText(b, f.tpe, open)
+    def text: String = b.toString
+
+    /** The bytes written. */
+    def length: Int = bytes
+
+    private def put(s: String): Unit = {
+      val n = utf8Length(s)
+      if (n > limit - bytes) throw new EncodeException(s"the canonical text is longer than the limit of $limit bytes")
+      b.append(s)
+      bytes += n
     }
 
-  private final class Compiler(d: Descriptor) {
+    // Loops and not closures here and in fields, as both call themselves for each type open.
+    def write(n: Node): Unit = {
+      if (open == maxOpenTypes) throw tooManyOpen()
+      open += 1
+      n.kind match {
+        case Node.Prim => put(Type.word(n.prim).toLowerCase(java.util.Locale.ROOT))
+        case Node.List =>
+          put("[")
+          write(n.elem)
+          put("]")
+        case Node.Map =>
+          put("map[")
+          write(n.key)
+          put(",")
+          write(n.elem)
+          put("]")
+        case Node.Nullable =>
+          write(n.elem)
+          put("|null")
+        case Node.Union =>
+          var i = 0
+          while (i < n.members.length) {
+            if (i > 0) put("|")
+            val m = n.members(i)
+            // A type over Str is a member by the type's own name.
+            if (m.kind != Node.Prim || !n.memberNames(i).equalsIgnoreCase(Type.word(m.prim))) {
+              put(n.memberNames(i).toLowerCase(java.util.Locale.ROOT))
+              put("=")
+            }
+            write(m)
+            i += 1
+          }
+          if (n.nullable) put("|null")
+        case _ =>
+          val out = outward(named, n)
+          if (out >= 0) put("^" + out)
+          else {
+            named += n
+            if (n.kind == Node.Record) {
+              put("record{")
+              fields(n)
+            } else {
+              put("enum{")
+              var i = 0
+              while (i < n.caseNames.length) {
+                if (i > 0) put(",")
+                put(n.caseNames(i).toLowerCase(java.util.Locale.ROOT))
+                if (n.caseRecords(i) != null) {
+                  put("(")
+                  // A case's fields are not a record of their own in the text: ^n counts the enum.
+                  fields(n.caseRecords(i))
+                  put(")")
+                }
+                i += 1
+              }
+            }
+            put("}")
+            named.dropRightInPlace(1)
+          }
+      }
+      open -= 1
+    }
+
+    private def fields(n: Node): Unit = {
+      var at = 0
+      while (at < n.wire.length) {
+        val f = n.fields(n.wire(at))
+        if (at > 0) put(",")
+        put(f.lower)
+        if (f.hasDefault) put("?")
+        put(":")
+        write(f.tpe)
+        at += 1
+      }
+    }
+  }
+
+  /** How many of the open records and enums, outermost first, are inside n, which is the n of ^n; -1 when n is not open. */
+  private[encode] def outward(open: mutable.ArrayBuffer[Node], n: Node): Int = {
+    var i = open.length - 1
+    while (i >= 0 && (open(i) ne n)) i -= 1
+    if (i < 0) -1 else open.length - 1 - i
+  }
+
+  private final class Compiler(d: Descriptor, maxText: Int) {
     private val declared = mutable.Map.empty[String, Declared]
     private val nodes = mutable.Map.empty[String, Node]
     // the types over a carrier being resolved, to refuse one that is over itself
     private val resolving = mutable.Set.empty[String]
     private val defaults = mutable.ArrayBuffer.empty[(NodeField, Json, String)]
+    // how many types are being compiled, each inside the one before
+    private var open = 0
 
-    def schema(): Schema = {
+    def schema(descriptorBytes: Int): Schema = {
       for (t <- d.types) {
         if (t.name.isEmpty) throw new EncodeException("the descriptor declares a type with no name")
+        val bytes = utf8Length(t.name)
+        if (bytes > maxTypeName) throw new EncodeException(s"the descriptor declares a type with a name of $bytes bytes, and the limit is $maxTypeName")
         val lower = t.name.toLowerCase(java.util.Locale.ROOT)
         declared.get(lower).foreach(other => throw new EncodeException(s"the descriptor declares ${other.name} and ${t.name}, which are one name"))
         if (Type.words.exists(_.equalsIgnoreCase(t.name))) throw new EncodeException(s"the descriptor declares ${t.name}, which is a type's own word")
@@ -245,21 +369,42 @@ object Schema {
       }
       val root = compile(d.root)
       // A default is read by the field's own type, which is whole only now.
+      // A default's size is the length of its text, one for each field of each record in it, and the size of each default
+      // that fills a field of those records: a default that fills another is held once and written each time, so the
+      // sizes can double from one default to the next.
+      val room = new DefaultsRoom(maxText, limit => s"the schema's defaults are longer than the limit of $limit, each record in them filled")
       for ((field, text, path) <- defaults) {
+        val before = room.used
+        room.deepest = 0
         try {
-          val r = new JsonReader(text.text.getBytes(StandardCharsets.UTF_8), false, MarshalConfig.defaultMaxDepth)
+          val b = text.text.getBytes(StandardCharsets.UTF_8)
+          room.take(b.length)
+          val r = new JsonReader(b, false, maxDescriptorDepth)
+          r.room = room
           field.default = Values.readJson(field.tpe, r)
           r.done()
-        } catch { case e: EncodeException => throw e.at(s"$path: the default ${text.text}") }
+        } catch { case e: EncodeException => throw (if (room.passed) room.error.at(path) else if (room.tooDeep) room.tooDeepError.at(path) else e.at(s"$path: the default ${text.text}")) }
+        field.defaultSize = room.used - before
+        field.defaultDepth = room.deepest
       }
-      val text = new java.lang.StringBuilder
-      writeText(text, root, Nil)
-      new Schema(root, text.toString)
+      val w = new TextWriter(maxText)
+      try w.write(root)
+      catch { case e: EncodeException => throw e.at(root.name) }
+      new Schema(root, w.text, w.length.toLong + descriptorBytes)
     }
 
     private def prim(t: Type): Node = { val n = new Node(Node.Prim, Type.word(t)); n.prim = t; n }
 
-    private def compile(t: Type): Node = t match {
+    /** The node of a type where the type is used. */
+    private def compile(t: Type): Node = {
+      if (open == maxOpenTypes) throw tooManyOpen()
+      open += 1
+      val n = compileType(t)
+      open -= 1
+      n
+    }
+
+    private def compileType(t: Type): Node = t match {
       case Type.Null => throw new EncodeException("Null is a type only as a member of a union")
       case Type.List(of) =>
         if (of == null) throw new EncodeException("a List with no type of element")
@@ -287,7 +432,9 @@ object Schema {
       var nullable = false
       var unnamed = ""
       val seen = mutable.Map.empty[String, String]
-      for (m <- declaredMembers) {
+      val it = declaredMembers.iterator
+      while (it.hasNext) {
+        val m = it.next()
         if (m == Type.Null) {
           if (nullable) throw new EncodeException("a union with Null twice")
           nullable = true
@@ -327,10 +474,8 @@ object Schema {
 
     private def named(name: String): Node = {
       val lower = name.toLowerCase(java.util.Locale.ROOT)
-      nodes.get(lower) match {
-        case Some(n) => return n
-        case None =>
-      }
+      val known = nodes.getOrElse(lower, null)
+      if (known != null) return known
       val decl = declared.getOrElse(lower, throw new EncodeException(s"the descriptor names the type $name and does not declare it"))
       decl.is match {
         case Shape.Over(carrier) =>
@@ -354,19 +499,25 @@ object Schema {
           nodes(lower) = n
           if (cases.isEmpty) throw new EncodeException(s"${decl.name}: an enum with no case")
           val seen = mutable.Set.empty[String]
-          val built = cases.map { k =>
+          // A loop, as the one in fields is: compile calls itself for each type open, and closures would take several times
+          // the thread's stack.
+          val built = mutable.ArrayBuffer.empty[(String, Node)]
+          val it = cases.iterator
+          while (it.hasNext) {
+            val k = it.next()
             if (k.name.isEmpty || !seen.add(k.name.toLowerCase(java.util.Locale.ROOT))) throw new EncodeException(decl.name + ": the case \"" + k.name + "\" is declared twice, or has no name")
-            val record = k.fields.map { fs =>
-              if (fs.isEmpty) throw new EncodeException(s"${decl.name}.${k.name}: a case that has fields has one field at the least")
-              val r = new Node(Node.Record, decl.name + "." + k.name)
-              this.fields(r, fs)
+            var record: Node = null
+            if (k.fields.isDefined) {
+              if (k.fields.get.isEmpty) throw new EncodeException(s"${decl.name}.${k.name}: a case that has fields has one field at the least")
+              record = new Node(Node.Record, decl.name + "." + k.name)
+              this.fields(record, k.fields.get)
               n.anyFields = true
-              r
-            }.orNull
-            (k.name, record)
-          }.sortBy(_._1.toLowerCase(java.util.Locale.ROOT))
-          n.caseNames = built.map(_._1)
-          n.caseRecords = built.map(_._2)
+            }
+            built += ((k.name, record))
+          }
+          val sorted = built.toVector.sortBy(_._1.toLowerCase(java.util.Locale.ROOT))
+          n.caseNames = sorted.map(_._1)
+          n.caseRecords = sorted.map(_._2)
           n
       }
     }
@@ -374,7 +525,9 @@ object Schema {
     private def fields(n: Node, fields: Vector[Field]): Unit = {
       val byLower = mutable.Map.empty[String, Int]
       n.fields = new Array[NodeField](fields.length)
-      for ((f, i) <- fields.zipWithIndex) {
+      var i = 0
+      while (i < fields.length) {
+        val f = fields(i)
         val lower = f.name.toLowerCase(java.util.Locale.ROOT)
         if (f.name.isEmpty || byLower.contains(lower)) throw new EncodeException(n.name + ": the field \"" + f.name + "\" is declared twice, or has no name")
         if (lower == "case") throw new EncodeException(s"${n.name}: case is not a field's name")
@@ -386,6 +539,7 @@ object Schema {
           nf.hasDefault = true
           defaults += ((nf, text, n.name + "." + f.name))
         }
+        i += 1
       }
       // Every name is in byLower before the aliases, so an alias that is a later field's name is refused too.
       for ((f, i) <- fields.zipWithIndex; a <- f.aliases) {
