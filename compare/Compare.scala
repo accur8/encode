@@ -92,6 +92,24 @@ object Compare {
         }
       }
     }
+    // The descriptors and the pairs that are large by a rule (vectors/README.md): the same schema, or the same refusal.
+    def numbered(parts: ujson.Value) = parts.arr.map { p =>
+      p.obj.get("times").fold(p("text").str)(t => (0 until t.num.toInt).map(i => p("text").str.replace("{i+1}", s"${i + 1}").replace("{i}", s"$i")).mkString)
+    }.mkString.getBytes(UTF_8)
+    for (g <- groups(root.resolve("limits")); part <- Seq("descriptor", "writer", "reader"); parts <- g.obj.get(part)) {
+      val d = numbered(parts)
+      same(s"limits ${g("about").str}: $part",
+        run { val s = S.Schema.compile(S.DescriptorMessage.readJson(d)); (s.canonicalText + s.hashHex).getBytes(UTF_8) },
+        run { val s = J.Schema.compile(J.DescriptorMessage.readJson(d)); (s.canonicalText + s.hashHex).getBytes(UTF_8) })
+    }
+    for (g <- groups(root.resolve("limits")); parts <- g.obj.get("writer")) {
+      val (w, r) = (numbered(parts), numbered(g("reader")))
+      def scala = S.Transcoder(S.Schema.compile(S.DescriptorMessage.readJson(w)), S.Schema.compile(S.DescriptorMessage.readJson(r)))
+      def java = new J.Transcoder(J.Schema.compile(J.DescriptorMessage.readJson(w)), J.Schema.compile(J.DescriptorMessage.readJson(r)))
+      same(s"limits ${g("about").str}", run { scala; Array.empty[Byte] }, run { java; Array.empty[Byte] })
+      for (m <- g.obj.get("messages").toSeq.flatMap(_.arr); b = unhex(new String(numbered(m("msgpack")), UTF_8)))
+        same(s"limits message ${m("about").str}", run(hexed(scala.transcode(b))), run(hexed(java.transcode(b))))
+    }
     println(s"$n compared, $okBoth read, $bad differ")
     if (bad > 0) sys.exit(1)
   }

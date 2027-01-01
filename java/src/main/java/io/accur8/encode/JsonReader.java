@@ -30,6 +30,14 @@ public final class JsonReader {
   private int depth = 0;
   private final int limit;
 
+  /** How many arrays and objects are open. */
+  int openContainers() {
+    return depth;
+  }
+
+  /** What the defaults of a schema may still come to, while the reader reads one (Compiler); null: it reads a message. */
+  DefaultsRoom room;
+
   /** A reader held to the shared context's maxDepth, which refuses a name a record does not have. */
   public JsonReader(byte[] b) {
     this(b, false);

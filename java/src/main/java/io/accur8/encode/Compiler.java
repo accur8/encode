@@ -26,13 +26,21 @@ final class Compiler {
   private final Set<String> resolving = new HashSet<>();
   private final List<Default> defaults = new ArrayList<>();
 
-  Compiler(Descriptor d) {
+  private final int maxText;
+  // how many types are being compiled, each inside the one before
+  private int open = 0;
+
+  Compiler(Descriptor d, int maxText) {
     this.d = d;
+    this.maxText = maxText;
   }
 
   Node root() {
     for (var t : d.types()) {
       if (t.name().isEmpty()) throw new EncodeException("the descriptor declares a type with no name");
+      int bytes = TextWriter.utf8Length(t.name());
+      if (bytes > Schema.MAX_TYPE_NAME)
+        throw new EncodeException("the descriptor declares a type with a name of " + bytes + " bytes, and the limit is " + Schema.MAX_TYPE_NAME);
       var other = declared.get(lower(t.name()));
       if (other != null) throw new EncodeException("the descriptor declares " + other.name() + " and " + t.name() + ", which are one name");
       if (Type.words().stream().anyMatch(t.name()::equalsIgnoreCase))
@@ -40,20 +48,40 @@ final class Compiler {
       declared.put(lower(t.name()), t);
     }
     Node root = compile(d.root());
-    // A default is read by the field's own type, which is whole only now.
+    // A default is read by the field's own type, which is whole only now. A default's size is the length of its text, one
+    // for each field of each record in it, and the size of each default that fills a field of those records: a default
+    // that fills another is held once and written each time, so the sizes can double from one default to the next.
+    var room = new DefaultsRoom(maxText, "the schema's defaults are longer than the limit of %d, each record in them filled");
     for (var x : defaults) {
+      long before = room.used();
+      room.deepest = 0;
       try {
-        var r = new JsonReader(x.text.getBytes(StandardCharsets.UTF_8), false, MarshalConfig.DEFAULT_MAX_DEPTH);
+        byte[] b = x.text.getBytes(StandardCharsets.UTF_8);
+        room.take(b.length);
+        var r = new JsonReader(b, false, Schema.MAX_DESCRIPTOR_DEPTH);
+        r.room = room;
         x.field.defaultValue = Values.readJson(x.field.type, r);
         r.done();
       } catch (EncodeException e) {
-        throw e.at(x.path + ": the default " + x.text);
+        if (room.passed()) throw room.error().at(x.path);
+        throw room.tooDeep() ? room.tooDeepError().at(x.path) : e.at(x.path + ": the default " + x.text);
       }
+      x.field.defaultSize = room.used() - before;
+      x.field.defaultDepth = room.deepest;
     }
     return root;
   }
 
+  /** The node of a type where the type is used. */
   private Node compile(Type t) {
+    if (open == Schema.MAX_OPEN_TYPES) throw Schema.tooManyOpen();
+    open++;
+    Node n = compileType(t);
+    open--;
+    return n;
+  }
+
+  private Node compileType(Type t) {
     return switch (t) {
       case null -> throw new EncodeException("a type is missing");
       case Type.Scalar s -> {

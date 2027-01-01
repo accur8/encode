@@ -4,7 +4,6 @@ import static io.accur8.encode.Schema.lower;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
@@ -35,12 +34,39 @@ public final class Transcoder {
   // null: the two schemas have one hash
   private final Plan root;
 
+  /** What the transcoder holds, in proportion: the sizes of the two schemas and of the plan. */
+  final long size;
+
+  /**
+   * How many steps two schemas may take to compare, for each byte their text may be long. A step is a type met or a byte of
+   * a name compared, and a part of the plan is PART_STEPS of them. Each pair of types is compared apart from the others, and
+   * two schemas that hold themselves can have as many pairs as the one's types times the other's.
+   */
+  private static final int PLAN_STEPS = 64;
+
+  private static final long PART_STEPS = 32;
+
+  /**
+   * The writer's defaults that transcode puts in the place of nils may come to DEFAULTS_BYTES bytes in a message, and
+   * DEFAULTS_PER_BYTE more for each byte of the message: a nil is one byte, and a default as long as the schema's text may
+   * be.
+   */
+  private static final long DEFAULTS_BYTES = 1 << 20;
+
+  private static final long DEFAULTS_PER_BYTE = 16;
+
   /**
    * The plan that rewrites messages of the writer's schema into the reader's; an EncodeException for a pair it cannot
-   * rewrite.
+   * rewrite. What the two schemas may take to compare goes by the maxSchemaText of MarshalContext.SHARED.
    */
   public Transcoder(Schema writer, Schema reader) {
-    root = writer.hashHex().equals(reader.hashHex()) ? null : new Planner().plan(writer.root, reader.root);
+    this(writer, reader, MarshalContext.SHARED.maxSchemaText());
+  }
+
+  Transcoder(Schema writer, Schema reader, int maxText) {
+    var planner = new Planner(PLAN_STEPS * maxText);
+    root = writer.hashHex().equals(reader.hashHex()) ? null : planner.plan(writer.root, reader.root);
+    size = writer.size + reader.size + planner.parts * PART_STEPS;
   }
 
   /**
@@ -54,6 +80,7 @@ public final class Transcoder {
     if (root == null) return msg;
     var r = new Reader(msg, limit);
     var w = new Writer(new Buf(msg.length));
+    w.room = new DefaultsRoom(DEFAULTS_BYTES + DEFAULTS_PER_BYTE * msg.length, "the writer's defaults are longer than the limit of %d bytes in this message");
     root.run(r, w);
     r.done();
     return w.toByteArray();
@@ -164,6 +191,7 @@ public final class Transcoder {
             // the reader's: the writer's default, in the writer's form, is rewritten in its place.
             var d = new Writer();
             Values.write(f.writerField.type, d, f.writerField.defaultValue);
+            w.room.take(d.buf.length());
             field = r.inner(d.toByteArray(), 0, depth);
           }
           f.plan.run(field, w);
@@ -223,22 +251,111 @@ public final class Transcoder {
     private record Pair(Node writer, Node reader) {}
 
     private final Map<Pair, Plan> plans = new HashMap<>();
-    private final Map<Node, String> texts = new IdentityHashMap<>();
+    private final int limit;
+    private long room; // the steps left
+    /** The plans, and the fields, the cases and the members in them. */
+    long parts = 0;
+    private int open = 0; // the plans being made, each inside the one before
+    // the records and enums open in the two types being compared, outermost first, and how many types are open there, those
+    // with no name too
+    private final ArrayList<Node> openWriter = new ArrayList<>();
+    private final ArrayList<Node> openReader = new ArrayList<>();
+    private int comparing = 0;
 
-    /** A type's canonical text, standing alone: two types with one text are one on the wire. */
-    private String text(Node n) {
-      return texts.computeIfAbsent(n, Schema::textOf);
+    /** limit: the steps the plan may take. */
+    Planner(int limit) {
+      this.limit = limit;
+      this.room = limit;
+    }
+
+    /**
+     * Whether two types have one canonical text, each standing alone: then they are one on the wire. Neither text is made,
+     * and the first difference ends the comparing, as no room for a step does.
+     */
+    private boolean same(Node w, Node r) {
+      room--;
+      if (room < 0 || w.kind != r.kind) return false;
+      if (comparing == Schema.MAX_OPEN_TYPES) throw Schema.tooManyOpen();
+      comparing++;
+      boolean is = switch (w.kind) {
+        case PRIM -> w.prim == r.prim;
+        case LIST, NULLABLE -> same(w.elem, r.elem);
+        case MAP -> same(w.key, r.key) && same(w.elem, r.elem);
+        case UNION -> sameMembers(w, r);
+        case RECORD, ENUM -> sameNamed(w, r);
+      };
+      comparing--;
+      return is;
+    }
+
+    private boolean sameNamed(Node w, Node r) {
+      int out = TextWriter.outward(openWriter, w);
+      int other = TextWriter.outward(openReader, r);
+      if (out >= 0 || other >= 0) return out == other;
+      openWriter.add(w);
+      openReader.add(r);
+      boolean is = w.kind == Node.Kind.RECORD ? sameFields(w, r) : sameCases(w, r);
+      openWriter.removeLast();
+      openReader.removeLast();
+      return is;
+    }
+
+    private boolean sameName(String w, String r) {
+      room -= TextWriter.utf8Length(w);
+      return w.equals(r);
+    }
+
+    private boolean sameMembers(Node w, Node r) {
+      if (w.nullable != r.nullable || w.members.length != r.members.length) return false;
+      for (int i = 0; i < w.members.length; i++)
+        if (!sameName(lower(w.memberNames.get(i)), lower(r.memberNames.get(i))) || !same(w.members[i], r.members[i])) return false;
+      return true;
+    }
+
+    private boolean sameFields(Node w, Node r) {
+      if (w.wire.length != r.wire.length) return false;
+      for (int i = 0; i < w.wire.length; i++) {
+        Node.Field wf = w.fields[w.wire[i]];
+        Node.Field rf = r.fields[r.wire[i]];
+        if (wf.hasDefault != rf.hasDefault || !sameName(wf.lower, rf.lower) || !same(wf.type, rf.type)) return false;
+      }
+      return true;
+    }
+
+    private boolean sameCases(Node w, Node r) {
+      if (w.caseRecords.length != r.caseRecords.length) return false;
+      for (int i = 0; i < w.caseRecords.length; i++) {
+        Node wk = w.caseRecords[i];
+        Node rk = r.caseRecords[i];
+        if ((wk == null) != (rk == null) || !sameName(lower(w.caseNames.get(i)), lower(r.caseNames.get(i)))) return false;
+        if (wk != null && !sameFields(wk, rk)) return false;
+      }
+      return true;
+    }
+
+    /** Counts a plan of so many parts, and refuses one there is no room for. */
+    private void takes(int n) {
+      parts += n;
+      room -= n * PART_STEPS;
+      if (room < 0) throw new EncodeException("the two schemas take more than the limit of " + limit + " steps to compare");
     }
 
     Plan plan(Node w, Node r) {
       var key = new Pair(w, r);
       Plan held = plans.get(key);
       if (held != null) return held;
+      boolean is = same(w, r);
+      takes(1 + w.byLower.size() + r.byLower.size() + w.caseRecords.length + r.caseRecords.length + w.members.length + r.members.length);
       var p = new Plan(w, r);
       // A plan is in the map before its parts are made, so a type that holds itself finds its own plan. A pair that is
       // refused ends the Planner, so a plan half made is never used.
       plans.put(key, p);
-      if (!text(w).equals(text(r))) fill(p, w, r);
+      if (!is) {
+        if (open == Schema.MAX_OPEN_TYPES) throw Schema.tooManyOpen();
+        open++;
+        fill(p, w, r);
+        open--;
+      }
       return p;
     }
 
@@ -345,6 +462,8 @@ public final class Transcoder {
     private void fillEnum(Plan p, Node w, Node r) {
       p.to = matched(w.caseNames, r.caseNames);
       p.parts = new Plan[p.to.length];
+      // A case's fields are not a type of their own: the plan of them is not counted as open beside the enum's.
+      open--;
       for (int i = 0; i < p.to.length; i++) {
         Node rk = p.to[i] < 0 ? null : r.caseRecords[p.to[i]];
         if (rk == null) continue;
@@ -352,6 +471,7 @@ public final class Transcoder {
         // A writer's case with no fields: each of the reader's fields is given its default or null.
         p.parts[i] = plan(wk != null ? wk : new Node(Node.Kind.RECORD, w.name + "." + w.caseNames.get(i)), rk);
       }
+      open++;
     }
 
     private void fillUnion(Plan p, Node w, Node r) {

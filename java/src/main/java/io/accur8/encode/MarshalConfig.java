@@ -17,8 +17,18 @@ public final class MarshalConfig {
    */
   public static final int MAX_DEPTH_LIMIT = 2048;
 
+  /** How many bytes long a schema's canonical text may be when nothing is set. */
+  public static final int DEFAULT_MAX_SCHEMA_TEXT = 64 << 10;
+
+  /**
+   * The greatest maxSchemaText: a descriptor of a few kilobytes can describe a text of any length, and the text is made
+   * whole to be hashed, so no setting passes this one number, the same in every library.
+   */
+  public static final int MAX_SCHEMA_TEXT_LIMIT = 1 << 20;
+
   public static final MarshalConfig DEFAULT = new MarshalConfig(
-      null, false, Duration.ofMinutes(1), Duration.ofSeconds(5), UnknownSchema.REFUSE, Duration.ofHours(1), DEFAULT_MAX_DEPTH);
+      null, false, Duration.ofMinutes(1), Duration.ofSeconds(5), UnknownSchema.REFUSE, Duration.ofHours(1), DEFAULT_MAX_DEPTH,
+      DEFAULT_MAX_SCHEMA_TEXT);
 
   private final Resolver resolver;
   private final boolean waitForRegister;
@@ -27,9 +37,10 @@ public final class MarshalConfig {
   private final UnknownSchema unknown;
   private final Duration seenEvery;
   private final int maxDepth;
+  private final int maxSchemaText;
 
   private MarshalConfig(Resolver resolver, boolean waitForRegister, Duration retryAfter, Duration timeout, UnknownSchema unknown,
-      Duration seenEvery, int maxDepth) {
+      Duration seenEvery, int maxDepth, int maxSchemaText) {
     this.resolver = resolver;
     this.waitForRegister = waitForRegister;
     this.retryAfter = retryAfter;
@@ -37,6 +48,7 @@ public final class MarshalConfig {
     this.unknown = unknown;
     this.seenEvery = seenEvery;
     this.maxDepth = maxDepth;
+    this.maxSchemaText = maxSchemaText;
   }
 
   /** The app's schema registry; empty: a schema is only what the program holds and what a caller sends. */
@@ -86,34 +98,50 @@ public final class MarshalConfig {
     return maxDepth;
   }
 
+  /**
+   * How many bytes long a schema's canonical text may be (spec/README.md, section 8): a descriptor whose text is longer is
+   * refused, and so is one whose defaults are (section 11). A schema compiled with no context (Schema.compile) takes the
+   * setting of MarshalContext.SHARED.
+   */
+  public int maxSchemaText() {
+    return maxSchemaText;
+  }
+
   public MarshalConfig withResolver(Resolver v) {
-    return new MarshalConfig(v, waitForRegister, retryAfter, timeout, unknown, seenEvery, maxDepth);
+    return new MarshalConfig(v, waitForRegister, retryAfter, timeout, unknown, seenEvery, maxDepth, maxSchemaText);
   }
 
   public MarshalConfig withWaitForRegister(boolean v) {
-    return new MarshalConfig(resolver, v, retryAfter, timeout, unknown, seenEvery, maxDepth);
+    return new MarshalConfig(resolver, v, retryAfter, timeout, unknown, seenEvery, maxDepth, maxSchemaText);
   }
 
   public MarshalConfig withRetryAfter(Duration v) {
-    return new MarshalConfig(resolver, waitForRegister, v, timeout, unknown, seenEvery, maxDepth);
+    return new MarshalConfig(resolver, waitForRegister, v, timeout, unknown, seenEvery, maxDepth, maxSchemaText);
   }
 
   public MarshalConfig withTimeout(Duration v) {
-    return new MarshalConfig(resolver, waitForRegister, retryAfter, v, unknown, seenEvery, maxDepth);
+    return new MarshalConfig(resolver, waitForRegister, retryAfter, v, unknown, seenEvery, maxDepth, maxSchemaText);
   }
 
   public MarshalConfig withUnknown(UnknownSchema v) {
-    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, v, seenEvery, maxDepth);
+    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, v, seenEvery, maxDepth, maxSchemaText);
   }
 
   public MarshalConfig withSeenEvery(Duration v) {
-    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, unknown, v, maxDepth);
+    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, unknown, v, maxDepth, maxSchemaText);
   }
 
   /** An IllegalArgumentException for a maxDepth below 1 or past MAX_DEPTH_LIMIT. */
   public MarshalConfig withMaxDepth(int v) {
     if (v < 1 || v > MAX_DEPTH_LIMIT)
       throw new IllegalArgumentException("encode: the maxDepth " + v + " is refused: a maxDepth is from 1 to " + MAX_DEPTH_LIMIT);
-    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, unknown, seenEvery, v);
+    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, unknown, seenEvery, v, maxSchemaText);
+  }
+
+  /** An IllegalArgumentException for a maxSchemaText below 1 or past MAX_SCHEMA_TEXT_LIMIT. */
+  public MarshalConfig withMaxSchemaText(int v) {
+    if (v < 1 || v > MAX_SCHEMA_TEXT_LIMIT)
+      throw new IllegalArgumentException("encode: the maxSchemaText " + v + " is refused: a maxSchemaText is from 1 to " + MAX_SCHEMA_TEXT_LIMIT);
+    return new MarshalConfig(resolver, waitForRegister, retryAfter, timeout, unknown, seenEvery, maxDepth, v);
   }
 }
