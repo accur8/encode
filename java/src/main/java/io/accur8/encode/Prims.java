@@ -73,7 +73,7 @@ public final class Prims {
    * How far from zero the scale of a Num a reader takes may be, each way, in every library (spec/README.md, section 1).
    * A Num printed in plain notation has as many digits as its scale, and one compared or added is brought to the other's
    * scale, so a few bytes with a large scale are gigabytes to whoever works with them. 1,000 is what PostgreSQL lets a
-   * column declare, and is past the scale of any float64.
+   * column declare, and is past the shortest decimal of any float64.
    */
   public static final int MAX_SCALE = 1000;
 

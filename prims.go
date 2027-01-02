@@ -79,7 +79,7 @@ func IsNum[T ~string | ~[]byte](text T) bool {
 // MaxScale is how far from zero the scale of a Num a reader takes may be, each way, in every library (spec/README.md,
 // section 1). A Num printed in plain notation has as many digits as its scale, and one compared or added is brought to
 // the other's scale, so a few bytes with a large scale are gigabytes to whoever works with them. 1,000 is what PostgreSQL
-// lets a column declare, and is past the scale of any float64.
+// lets a column declare, and is past the shortest decimal of any float64.
 const MaxScale = 1000
 
 // ParseNum is the Num of a decimal's text, as JSON writes a number: "-12.50", "1.5E+3".
