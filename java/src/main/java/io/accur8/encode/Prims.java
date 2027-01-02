@@ -69,6 +69,14 @@ public final class Prims {
     return e >= 0 ? e : text.indexOf('E');
   }
 
+  /**
+   * How far from zero the scale of a Num a reader takes may be, each way, in every library (spec/README.md, section 1).
+   * A Num printed in plain notation has as many digits as its scale, and one compared or added is brought to the other's
+   * scale, so a few bytes with a large scale are gigabytes to whoever works with them. 1,000 is what PostgreSQL lets a
+   * column declare, and is past the scale of any float64.
+   */
+  public static final int MAX_SCALE = 1000;
+
   /** The Num of a decimal's text, as JSON writes a number: "-12.50", "1.5E+3". */
   public static BigDecimal parseNum(String text) {
     if (!isNum(text)) throw new EncodeException("\"" + text + "\" is not a Num: a Num is written like -12.50");
@@ -79,7 +87,7 @@ public final class Prims {
       try {
         exponent = Long.parseLong(text.substring(e + 1));
       } catch (NumberFormatException x) {
-        throw new EncodeException("the Num " + text + ": the exponent is past what a scale holds, 32 bits");
+        throw new EncodeException("a Num's exponent is past the limit of a scale, " + MAX_SCALE);
       }
       mantissa = text.substring(0, e);
     }
@@ -89,8 +97,8 @@ public final class Prims {
       scale += mantissa.length() - point - 1;
       mantissa = mantissa.substring(0, point) + mantissa.substring(point + 1);
     }
-    if (scale > Integer.MAX_VALUE || scale < Integer.MIN_VALUE)
-      throw new EncodeException("the Num " + text + ": the scale " + scale + " is past what a scale holds, 32 bits");
+    if (scale > MAX_SCALE || scale < -MAX_SCALE)
+      throw new EncodeException("a Num's scale " + scale + " is past the limit of " + MAX_SCALE);
     return mantissa.length() <= 18
         ? BigDecimal.valueOf(Long.parseLong(mantissa), (int) scale)
         : new BigDecimal(new BigInteger(mantissa), (int) scale);

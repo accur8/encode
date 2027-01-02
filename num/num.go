@@ -8,6 +8,7 @@
 package num
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"math/big"
@@ -224,6 +225,21 @@ func (n Num) Cmp(o Num) int {
 		}
 		return 0
 	}
+	if n.scale != o.scale {
+		// Of two of one sign, the one whose first digit stands further left is the further from zero. Where they stand
+		// alike, the scales differ by no more than the two have digits, so what is aligned below is small whatever the
+		// scales are.
+		s, t := n.Sign(), o.Sign()
+		if s != t {
+			return cmp.Compare(s, t)
+		}
+		if s == 0 {
+			return 0
+		}
+		if c := cmp.Compare(int64(n.Precision())-int64(n.scale), int64(o.Precision())-int64(o.scale)); c != 0 {
+			return c * s
+		}
+	}
 	a, b := n.coeff(), o.coeff()
 	if n.scale < o.scale {
 		a.Mul(a, pow10(o.scale-n.scale))
@@ -278,7 +294,7 @@ func (n Num) String() string {
 			return "0"
 		}
 		buf.WriteString(digits)
-		buf.WriteString(strings.Repeat("0", int(-n.scale)))
+		buf.WriteString(strings.Repeat("0", -int(n.scale)))
 		return buf.String()
 	}
 	pad := int(n.scale) - len(digits)

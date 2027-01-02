@@ -34,7 +34,10 @@ A field's name, a case's name and a member's name are matched without regard to 
 spec: two names that differ only in case are one name, as they are in the checkpoint language.
 
 A `Num`'s scale is held: 1.5 and 1.50 are equal as numbers, and each is written with the scale the writer
-holds. The forms hold every `Num`: no count of digits is refused. The scale is an integer of 32 bits.
+holds. The forms hold every `Num`: no count of digits is refused. The scale is an integer of 32 bits, and a
+reader takes one from -1000 to 1000 and refuses any other, in both forms, a `Money`'s amount too: `the scale 1001 is past
+the limit of 1000`. A `Num` in plain notation has as many digits as its scale, so a few bytes with a large one would be
+gigabytes to a program that prints or compares it. A writer does not check.
 
 A `Date`'s range is the years a year of four digits writes, in both forms: every `Date` crosses msgpack and JSON
 alike, and every library holds the range. A `Time` has no leap second. A `Money`'s amount holds its scale as a

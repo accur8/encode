@@ -79,14 +79,22 @@
       {"json": 1E-7, "msgpack": "920107", "reads": [0.0000001]},
       {"json": 9223372036854775808, "msgpack": "92c40900800000000000000000"},
       {"json": -9223372036854775809, "msgpack": "92c409ff7fffffffffffffff00"},
-      {"json": 18446744073709551616.5, "msgpack": "92c4090a000000000000000501"}
+      {"json": 18446744073709551616.5, "msgpack": "92c4090a000000000000000501"},
+      {"json": 1E-1000, "msgpack": "9201cd03e8"},
+      {"json": 1E+1000, "msgpack": "9201d1fc18"}
     ],
     "refused": [
       {"msgpack": "92c4010500", "at": ""},
       {"msgpack": "92c40900000000000000000100", "at": ""},
       {"msgpack": "a431322e35", "at": ""},
       {"json": "12.5", "at": ""},
-      {"json": 1e2147483649, "at": ""}
+      {"json": 1e2147483649, "at": ""},
+      {"json": 1E-1001, "at": ""},
+      {"json": 1E+1001, "at": ""},
+      {"json": 1.5E-1000, "at": ""},
+      {"msgpack": "9201cd03e9", "at": "the Num at byte 0: the scale 1001 is past the limit of 1000"},
+      {"msgpack": "9201d1fc17", "at": "the Num at byte 0: the scale -1001 is past the limit of 1000"},
+      {"msgpack": "9201d280000000", "at": "the Num at byte 0: the scale -2147483648 is past the limit of 1000"}
     ]
   },
   {
@@ -192,7 +200,9 @@
       {"json": "12.50", "at": ""},
       {"json": "USD 12.50", "at": ""},
       {"json": 12.5, "at": ""},
-      {"json": "1E+2147483649 USD", "at": ""}
+      {"json": "1E+2147483649 USD", "at": ""},
+      {"json": "1E+1001 USD", "at": ""},
+      {"msgpack": "9301cd03e9a3555344", "at": "the Money at byte 0: the scale 1001 is past the limit of 1000"}
     ]
   },
   {

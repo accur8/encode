@@ -76,6 +76,12 @@ func IsNum[T ~string | ~[]byte](text T) bool {
 	return i == n
 }
 
+// MaxScale is how far from zero the scale of a Num a reader takes may be, each way, in every library (spec/README.md,
+// section 1). A Num printed in plain notation has as many digits as its scale, and one compared or added is brought to
+// the other's scale, so a few bytes with a large scale are gigabytes to whoever works with them. 1,000 is what PostgreSQL
+// lets a column declare, and is past the scale of any float64.
+const MaxScale = 1000
+
 // ParseNum is the Num of a decimal's text, as JSON writes a number: "-12.50", "1.5E+3".
 func ParseNum(text string) (Num, error) {
 	if !IsNum(text) {
@@ -85,7 +91,7 @@ func ParseNum(text string) (Num, error) {
 	if at := strings.IndexAny(text, "eE"); at >= 0 {
 		e, err := strconv.ParseInt(text[at+1:], 10, 64)
 		if err != nil {
-			return Num{}, fmt.Errorf("the Num %s: the exponent is past what a scale holds, 32 bits", text)
+			return Num{}, fmt.Errorf("a Num's exponent is past the limit of a scale, %d", MaxScale)
 		}
 		mantissa, exponent = text[:at], e
 	}
@@ -94,8 +100,8 @@ func ParseNum(text string) (Num, error) {
 		scale += int64(len(mantissa) - at - 1)
 		mantissa = mantissa[:at] + mantissa[at+1:]
 	}
-	if scale > math.MaxInt32 || scale < math.MinInt32 {
-		return Num{}, fmt.Errorf("the Num %s: the scale %d is past what a scale holds, 32 bits", text, scale)
+	if scale > MaxScale || scale < -MaxScale {
+		return Num{}, fmt.Errorf("a Num's scale %d is past the limit of %d", scale, MaxScale)
 	}
 	if len(mantissa) <= 18 {
 		c, _ := strconv.ParseInt(mantissa, 10, 64)
@@ -499,8 +505,8 @@ func (r *Reader) coefficientScale(at int, what string) (Num, error) {
 	if err != nil {
 		return Num{}, err
 	}
-	if scale > math.MaxInt32 || scale < math.MinInt32 {
-		return Num{}, fmt.Errorf("the %s at byte %d: the scale %d is past what a scale holds, 32 bits", what, at, scale)
+	if scale > MaxScale || scale < -MaxScale {
+		return Num{}, fmt.Errorf("the %s at byte %d: the scale %d is past the limit of %d", what, at, scale, MaxScale)
 	}
 	if large == nil {
 		return num.New(small, int32(scale)), nil
