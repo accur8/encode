@@ -44,7 +44,7 @@ test("a Num's msgpack bytes and JSON text, each read back to the same coefficien
 test("a Num whose plain notation would not hold the scale, or would be mostly zeros, is written with an exponent", () => {
   const cases: [string, string][] = [
     ["1e3", "1E+3"], ["1.5E-3", "0.0015"], ["-2e0", "-2"], ["15e2", "1.5E+3"], ["0.000001", "0.000001"], ["0.0000001", "1E-7"],
-    ["-1.25e-9", "-1.25E-9"], ["0e5", "0E+5"], ["0.00", "0.00"], ["1E-999999999", "1E-999999999"], ["1e999999999", "1E+999999999"],
+    ["-1.25e-9", "-1.25E-9"], ["0e5", "0E+5"], ["0.00", "0.00"], ["1E-1000", "1E-1000"], ["1e1000", "1E+1000"],
     ["-9223372036854775808e1", "-9.223372036854775808E+19"],
   ];
   for (const [text, want] of cases) {
@@ -54,7 +54,7 @@ test("a Num whose plain notation would not hold the scale, or would be mostly ze
     assert.ok(new Reader(packed((w) => w.num(n))).num().equals(n), `${text} through msgpack`);
   }
   // No count of digits is refused.
-  const long = "-" + "7".repeat(5000) + "." + "3".repeat(5000);
+  const long = "-" + "7".repeat(5000) + "." + "3".repeat(1000);
   const n = json(long).num();
   assert.equal(n.toString(), long);
   assert.equal(new Reader(packed((w) => w.num(n))).num().toString(), long);
@@ -64,12 +64,12 @@ test("what a reader does not take as a Num", () => {
   const packedCases: [string, string][] = [
     ["a431322e35", "expected a Num: an array of the coefficient and the scale"], ["9100", "the array of 1 at byte 0 is not a Num"],
     ["92c4010500", "are not a Num's coefficient"], ["92c40900000000000000000100", "are not a Num's coefficient"],
-    ["92c409ffffffffffffffffff00", "are not a Num's coefficient"], ["9201d30000000080000000", "is past what a scale holds"], ["9201a130", "expected an integer"],
+    ["92c409ffffffffffffffffff00", "are not a Num's coefficient"], ["9201d30000000080000000", "is past the limit of"], ["9201a130", "expected an integer"],
   ];
   for (const [raw, want] of packedCases) refused(raw, want, () => new Reader(unhex(raw)).num());
   const textCases: [string, string][] = [
     ['"1.5"', "expected a number and found a string"], ["01", "is not a Num"], ["1.", "is not a Num"],
-    ["1e2147483649", "is past what a scale holds"], ["1e99999999999999999999", "is past what a scale holds"],
+    ["1e2147483649", "is past the limit of"], ["1e99999999999999999999", "is past the limit of"],
   ];
   for (const [text, want] of textCases) refused(text, want, () => json(text).num());
 });

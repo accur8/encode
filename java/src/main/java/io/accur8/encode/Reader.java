@@ -374,8 +374,8 @@ public final class Reader {
       left--;
     } else small = integer();
     long scale = integer();
-    if (scale > Integer.MAX_VALUE || scale < Integer.MIN_VALUE)
-      throw new EncodeException("the " + what + " at byte " + at + ": the scale " + scale + " is past what a scale holds, 32 bits");
+    if (scale > Prims.MAX_SCALE || scale < -Prims.MAX_SCALE)
+      throw new EncodeException("the " + what + " at byte " + at + ": the scale " + scale + " is past the limit of " + Prims.MAX_SCALE);
     return large == null ? BigDecimal.valueOf(small, (int) scale) : new BigDecimal(large, (int) scale);
   }
 

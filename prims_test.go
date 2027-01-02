@@ -50,8 +50,8 @@ func TestNumForms(t *testing.T) {
 func TestNumExponent(t *testing.T) {
 	for text, want := range map[string]string{
 		"1e3": "1E+3", "1.5E-3": "0.0015", "-2e0": "-2", "15e2": "1.5E+3", "0.000001": "0.000001",
-		"0.0000001": "1E-7", "-1.25e-9": "-1.25E-9", "0e5": "0E+5", "0.00": "0.00", "1E-999999999": "1E-999999999",
-		"1e999999999": "1E+999999999", "-9223372036854775808e1": "-9.223372036854775808E+19",
+		"0.0000001": "1E-7", "-1.25e-9": "-1.25E-9", "0e5": "0E+5", "0.00": "0.00", "1E-1000": "1E-1000",
+		"1e1000": "1E+1000", "-9223372036854775808e1": "-9.223372036854775808E+19",
 	} {
 		n, err := NewJSONReader([]byte(text)).Num()
 		if err != nil || string(AppendJSONNum(nil, n)) != want {
@@ -68,13 +68,13 @@ func TestNumExponent(t *testing.T) {
 		}
 	}
 	// No count of digits is refused.
-	long := "-" + strings.Repeat("7", 5000) + "." + strings.Repeat("3", 5000)
+	long := "-" + strings.Repeat("7", 5000) + "." + strings.Repeat("3", 1000)
 	n, err := NewJSONReader([]byte(long)).Num()
 	if err != nil || string(AppendJSONNum(nil, n)) != long {
-		t.Errorf("10000 digits: %v", err)
+		t.Errorf("6000 digits: %v", err)
 	}
 	if back, err := NewReader(AppendNum(nil, n)).Num(); err != nil || back.String() != long {
-		t.Errorf("10000 digits through msgpack: %v", err)
+		t.Errorf("6000 digits through msgpack: %v", err)
 	}
 }
 
@@ -86,7 +86,7 @@ func TestNumRefused(t *testing.T) {
 		"92c4010500":                 "are not a Num's coefficient",
 		"92c40900000000000000000100": "are not a Num's coefficient",
 		"92c409ffffffffffffffffff00": "are not a Num's coefficient",
-		"9201d30000000080000000":     "is past what a scale holds",
+		"9201d30000000080000000":     "is past the limit of",
 		"9201a130":                   "expected an integer",
 	} {
 		b, _ := hex.DecodeString(raw)
@@ -98,8 +98,8 @@ func TestNumRefused(t *testing.T) {
 		`"1.5"`:                  "expected a number and found a string",
 		`01`:                     "is not a Num",
 		`1.`:                     "is not a Num",
-		`1e2147483649`:           "is past what a scale holds",
-		`1e99999999999999999999`: "is past what a scale holds",
+		`1e2147483649`:           "is past the limit of",
+		`1e99999999999999999999`: "is past the limit of",
 	} {
 		if _, err := NewJSONReader([]byte(text)).Num(); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%.40s: %v; want %q", text, err, want)

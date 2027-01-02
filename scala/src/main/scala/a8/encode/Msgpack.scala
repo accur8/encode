@@ -390,8 +390,8 @@ final class Reader private (private[encode] val b: Array[Byte], private[encode] 
       left -= 1
     } else small = int()
     val scale = int()
-    if (scale > Int.MaxValue || scale < Int.MinValue)
-      throw new EncodeException(s"the $what at byte $at: the scale $scale is past what a scale holds, 32 bits")
+    if (scale > Prims.MaxScale || scale < -Prims.MaxScale)
+      throw new EncodeException(s"the $what at byte $at: the scale $scale is past the limit of ${Prims.MaxScale}")
     if (large == null) BigDecimal.valueOf(small, scale.toInt) else new BigDecimal(large, scale.toInt)
   }
 

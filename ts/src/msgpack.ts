@@ -15,7 +15,7 @@
 
 import type { DefaultsRoom } from "./schema_limits.js";
 import { sharedMaxDepth, tooDeep } from "./depth.js";
-import { EncodeError, Json, MAX_DURATION_MILLIS, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson, timestampWritten } from "./prims.js";
+import { EncodeError, Json, MAX_DURATION_MILLIS, MAX_SCALE, MAX_TIMESTAMP_MILLIS, MIN_TIMESTAMP_MILLIS, Money, Num, PlainDate, PlainTime, isCurrency, isJson, timestampWritten } from "./prims.js";
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -621,7 +621,7 @@ export class Reader {
       this.left--;
     } else coefficient = this.bigInt();
     const scale = this.bigInt();
-    if (scale > 2147483647n || scale < -2147483648n) throw new EncodeError(`the ${what} at byte ${at}: the scale ${scale} is past what a scale holds, 32 bits`);
+    if (scale > MAX_SCALE || scale < -MAX_SCALE) throw new EncodeError(`the ${what} at byte ${at}: the scale ${scale} is past the limit of ${MAX_SCALE}`);
     return new Num(coefficient, Number(scale));
   }
 

@@ -57,6 +57,13 @@ export function isNum(text: string): boolean {
 const INT32_MAX = 2147483647;
 const INT32_MIN = -2147483648;
 
+/** How far from zero the scale of a Num a reader takes may be, each way, in every library (spec/README.md, section 1).
+ * A Num printed in plain notation has as many digits as its scale, and one compared or added is brought to the other's
+ * scale, so a few bytes with a large scale are gigabytes to whoever works with them. 1,000 is what PostgreSQL lets a
+ * column declare, and is past the shortest decimal of any float64.
+ */
+export const MAX_SCALE = 1000;
+
 /** Num is a decimal, exact: a coefficient and a scale. 12.50 is the coefficient 1250 and the scale 2. */
 export class Num {
   constructor(readonly coefficient: bigint, readonly scale: number) {
@@ -70,7 +77,9 @@ export class Num {
     let scale = 0n;
     const e = text.search(/[eE]/);
     if (e >= 0) {
-      scale = -BigInt(text.slice(e + 1));
+      const exponent = BigInt(text.slice(e + 1));
+      if (BigInt.asIntN(64, exponent) !== exponent) throw new EncodeError(`a Num's exponent is past the limit of a scale, ${MAX_SCALE}`);
+      scale = -exponent;
       mantissa = text.slice(0, e);
     }
     const point = mantissa.indexOf(".");
@@ -78,7 +87,7 @@ export class Num {
       scale += BigInt(mantissa.length - point - 1);
       mantissa = mantissa.slice(0, point) + mantissa.slice(point + 1);
     }
-    if (scale > BigInt(INT32_MAX) || scale < BigInt(INT32_MIN)) throw new EncodeError(`the Num ${text}: the scale ${scale} is past what a scale holds, 32 bits`);
+    if (scale > MAX_SCALE || scale < -MAX_SCALE) throw new EncodeError(`a Num's scale ${scale} is past the limit of ${MAX_SCALE}`);
     return new Num(BigInt(mantissa), Number(scale));
   }
 

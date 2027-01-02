@@ -46,7 +46,7 @@ class PrimsTest {
   void aNumWhosePlainNotationWouldNotHoldTheScaleIsWrittenWithAnExponent() {
     String[][] cases = {
         {"1e3", "1E+3"}, {"1.5E-3", "0.0015"}, {"-2e0", "-2"}, {"15e2", "1.5E+3"}, {"0.000001", "0.000001"}, {"0.0000001", "1E-7"},
-        {"-1.25e-9", "-1.25E-9"}, {"0e5", "0E+5"}, {"0.00", "0.00"}, {"1E-999999999", "1E-999999999"}, {"1e999999999", "1E+999999999"},
+        {"-1.25e-9", "-1.25E-9"}, {"0e5", "0E+5"}, {"0.00", "0.00"}, {"1E-1000", "1E-1000"}, {"1e1000", "1E+1000"},
         {"-9223372036854775808e1", "-9.223372036854775808E+19"}};
     for (var c : cases) {
       BigDecimal n = json(c[0]).num();
@@ -55,7 +55,7 @@ class PrimsTest {
       assertEquals(n, new Reader(packed(w -> w.num(n))).num(), c[0]);
     }
     // No count of digits is refused.
-    String text = "-" + "7".repeat(5000) + "." + "3".repeat(5000);
+    String text = "-" + "7".repeat(5000) + "." + "3".repeat(1000);
     BigDecimal n = json(text).num();
     assertEquals(text, Prims.numText(n));
     assertEquals(text, Prims.numText(new Reader(packed(w -> w.num(n))).num()));
@@ -66,11 +66,11 @@ class PrimsTest {
     Map.of(
         "a431322e35", "expected a Num: an array of the coefficient and the scale", "9100", "the array of 1 at byte 0 is not a Num",
         "92c4010500", "are not a Num's coefficient", "92c40900000000000000000100", "are not a Num's coefficient",
-        "92c409ffffffffffffffffff00", "are not a Num's coefficient", "9201d30000000080000000", "is past what a scale holds",
+        "92c409ffffffffffffffffff00", "are not a Num's coefficient", "9201d30000000080000000", "is past the limit of",
         "9201a130", "expected an integer").forEach((raw, want) -> refusedWith(raw, want, () -> new Reader(unhex(raw)).num()));
     Map.of(
         "\"1.5\"", "expected a number and found a string", "01", "is not a Num", "1.", "is not a Num",
-        "1e2147483649", "is past what a scale holds", "1e99999999999999999999", "is past what a scale holds")
+        "1e2147483649", "is past the limit of", "1e99999999999999999999", "is past the limit of")
         .forEach((text, want) -> refusedWith(text, want, () -> json(text).num()));
   }
 
